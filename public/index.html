@@ -315,6 +315,37 @@
     </div>
   </div>
 
+  <!-- Study Check-in Modal (on session completion) -->
+  <div class="modal-backdrop" id="complete-modal" hidden>
+    <div class="clay-card modal-card" role="dialog" aria-modal="true" aria-labelledby="complete-modal-title">
+      <div class="card-head">
+        <h2 id="complete-modal-title">집중 완료! 뭐 공부했어?</h2>
+        <span class="code-chip" id="complete-reward-chip">+5,000원</span>
+      </div>
+      <div class="field">
+        <label>과목 선택</label>
+        <div class="subject-chips" id="subject-chips">
+          <button type="button" class="mini-chip is-active" data-subject="국어">국어</button>
+          <button type="button" class="mini-chip" data-subject="수학">수학</button>
+          <button type="button" class="mini-chip" data-subject="영어">영어</button>
+          <button type="button" class="mini-chip" data-subject="탐구">탐구</button>
+          <button type="button" class="mini-chip" data-subject="수행">수행</button>
+          <button type="button" class="mini-chip" data-subject="자습">자습</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="study-note-input">방금 한 공부 한 줄</label>
+        <div class="clay-input-wrap">
+          <input id="study-note-input" type="text" maxlength="48" placeholder="예: 수특 3강 10문제, 영단어 50개">
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="clay-btn btn-soft" id="complete-skip">건너뛰고 반환</button>
+        <button type="button" class="clay-btn btn-mint" id="complete-confirm">인증하고 반환</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Compact Help Modal -->
   <div class="modal-backdrop" id="help-modal" hidden>
     <div class="clay-card modal-card" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">

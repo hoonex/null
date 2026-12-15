@@ -136,8 +136,8 @@
     return state.wallet.losses.reduce((sum, item) => sum + Math.max(0, item.amount - item.recovered), 0);
   }
 
-  function addHistory(title, value = "") {
-    state.history.unshift({ id: uid(), at: Date.now(), title, value });
+  function addHistory(title, value = "", subject = "") {
+    state.history.unshift({ id: uid(), at: Date.now(), title, value, subject });
     state.history = state.history.slice(0, 60);
   }
 
@@ -208,7 +208,13 @@
       const row = document.createElement("div");
       row.className = "log-row";
       const title = document.createElement("strong");
-      title.textContent = item.title;
+      if (item.subject) {
+        const badge = document.createElement("span");
+        badge.className = "subject-badge";
+        badge.textContent = item.subject;
+        title.append(badge);
+      }
+      title.append(document.createTextNode(item.title));
       const right = document.createElement("b");
       right.textContent = item.value || "";
       row.append(title, right);
@@ -482,25 +488,54 @@
     flash(`${money(amount)}원 반환 완료`);
   }
 
-  function finishSession() {
+  let selectedSubject = "국어";
+
+  function openCompleteModal() {
     const x = state.active;
     if (!x || x.status !== "awaiting") return;
+    const isFocus = x.type === "focus";
+    const reward = isFocus ? x.remaining : Math.round(state.wallet.totalRecovered - x.recoveredAtStart);
+    $("#complete-modal-title").textContent = isFocus ? "집중 완료! 뭐 공부했어?" : "복구 완료! 뭐 공부했어?";
+    $("#complete-reward-chip").textContent = `+${money(reward)}원`;
+    $("#study-note-input").value = "";
+    $("#complete-modal").hidden = false;
+    $("#study-note-input").focus();
+  }
+
+  function finishSession(withCheckIn = true) {
+    const x = state.active;
+    if (!x || x.status !== "awaiting") return;
+    $("#complete-modal").hidden = true;
+    const mins = Math.max(1, Math.round(x.durationMs / 60_000));
+    const note = withCheckIn ? $("#study-note-input").value.trim().slice(0, 48) : "";
+    const subject = withCheckIn ? selectedSubject : "";
+
     if (x.type === "focus") {
       const amount = x.remaining;
       state.wallet.balance += amount;
       state.wallet.totalReturned += amount;
       x.remaining = 0;
       x.refunded = amount;
-      const title = x.hadPenalty ? "집중 완주" : "집중 성공";
-      addHistory(title, `+${money(amount)}원`);
-      sendRoomEvent("focus_complete", `${state.profile.nickname} · 집중 완주 (+${money(amount)}원)`, amount);
-      closeSession(title);
-      flash(`${money(amount)}원이 반환되었습니다!`, "success");
+      const baseTitle = x.hadPenalty ? "집중 완주" : "집중 성공";
+      const logTitle = note ? `${note} (${mins}분)` : `${baseTitle} (${mins}분)`;
+      addHistory(logTitle, `+${money(amount)}원`, subject);
+      const feedText = note
+        ? `[${subject}] ${state.profile.nickname}: "${note}" (${mins}분 완주!)`
+        : subject
+          ? `[${subject}] ${state.profile.nickname} · ${mins}분 집중 완주!`
+          : `${state.profile.nickname} · ${mins}분 집중 완주 (+${money(amount)}원)`;
+      sendRoomEvent("focus_complete", feedText, amount);
+      closeSession(logTitle);
+      flash(note ? `[${subject}] 인증 완료! ${money(amount)}원 반환` : `${money(amount)}원이 반환되었습니다!`, "success");
     } else {
       const gained = Math.round(state.wallet.totalRecovered - x.recoveredAtStart);
-      addHistory("복구 완료", `+${money(gained)}원`);
-      sendRoomEvent("recovery_complete", `${state.profile.nickname} · ${money(gained)}원 복구`, gained);
-      closeSession("복구 완료");
+      const logTitle = note ? `${note} (${mins}분 복구)` : `복구 완료 (${mins}분)`;
+      addHistory(logTitle, `+${money(gained)}원`, subject);
+      const feedText = note
+        ? `[${subject}] ${state.profile.nickname}: "${note}" (${money(gained)}원 복구!)`
+        : `${state.profile.nickname} · ${money(gained)}원 복구 완료`;
+      sendRoomEvent("recovery_complete", feedText, gained);
+      closeSession(logTitle);
       flash(`${money(gained)}원 복구 완료!`, "success");
     }
   }
@@ -1172,7 +1207,23 @@
     $("#exception-button").addEventListener("click", toggleException);
     $("#stop-focus").addEventListener("click", stopEarly);
     $("#stop-recovery").addEventListener("click", stopRecovery);
-    $("#finish-focus").addEventListener("click", finishSession);
+    $("#finish-focus").addEventListener("click", openCompleteModal);
+    $("#complete-confirm").addEventListener("click", () => finishSession(true));
+    $("#complete-skip").addEventListener("click", () => finishSession(false));
+    $("#study-note-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") finishSession(true);
+    });
+    $("#complete-modal").addEventListener("click", (e) => {
+      if (e.target === $("#complete-modal")) $("#complete-modal").hidden = true;
+    });
+    document.querySelectorAll("#subject-chips [data-subject]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedSubject = btn.dataset.subject;
+        document.querySelectorAll("#subject-chips [data-subject]").forEach((el) => {
+          el.classList.toggle("is-active", el === btn);
+        });
+      });
+    });
     $("#return-remainder").addEventListener("click", refundRemainder);
     $("#verify-success").addEventListener("click", () => verifyUnconfirmed("success"));
     $("#verify-failure").addEventListener("click", () => verifyUnconfirmed("failure"));
