@@ -429,9 +429,9 @@ select:focus-visible {
 
 /* Centered Hero Stage Card */
 .stage-card {
-  padding: clamp(22px, 3.2vw, 34px);
+  padding: clamp(18px, 2.4vw, 26px);
   display: grid;
-  gap: 22px;
+  gap: 16px;
   justify-items: center;
 }
 
@@ -503,7 +503,7 @@ select:focus-visible {
   --ring-color: var(--blue);
   --ring-soft: #e6eeff;
   position: relative;
-  width: clamp(236px, 28vw, 290px);
+  width: clamp(210px, 24vw, 252px);
   aspect-ratio: 1;
   border-radius: 50%;
   display: grid;
@@ -1000,7 +1000,7 @@ select:focus-visible {
   position: fixed;
   z-index: 60;
   left: 50%;
-  bottom: 84px;
+  top: 18px;
   transform: translateX(-50%);
   max-width: min(92vw, 440px);
   padding: 11px 18px;
