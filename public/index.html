@@ -3,193 +3,203 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f9ff">
-  <meta name="description" content="가상 보증금으로 집중 시간을 약속하고, 친구와 실시간으로 함께 집중하며 손실을 복구하는 집중 보증금 웹앱입니다.">
-  <title>집중 금고 — 친구와 함께하는 집중 보증금</title>
+  <meta name="theme-color" content="#f8faff">
+  <meta name="description" content="가상 보증금으로 집중하고 친구와 실시간으로 함께하는 집중 타이머">
+  <title>집중금고</title>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Outfit:wght@600;700;800&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&display=swap">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
     <span class="clay-orb orb-1"></span>
     <span class="clay-orb orb-2"></span>
-    <span class="clay-orb orb-3"></span>
   </div>
 
   <div class="app-shell">
-    <header class="topbar clay-card-sm">
-      <div class="brand">
-        <span class="brand-emblem" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="8.5"></circle>
-            <path d="M12 7.5V12l3 2"></path>
-          </svg>
-        </span>
-        <div class="brand-copy">
-          <span class="brand-name">집중 금고</span>
-          <span class="brand-sub">가상 보증금 타이머</span>
-        </div>
+    <!-- Minimal Zero-Slop Topbar -->
+    <header class="topbar">
+      <div class="wordmark">
+        <span class="wordmark-dot" aria-hidden="true"></span>
+        <span class="wordmark-text">집중금고</span>
       </div>
 
       <div class="topbar-actions">
-        <a href="#multi-lounge" class="live-pill" id="top-room-pill">
+        <button type="button" class="pill-btn" id="room-action-btn">
           <span class="live-dot" id="top-room-dot"></span>
-          <span id="top-room-text">친구 방 연결하기</span>
-        </a>
-        <button type="button" class="profile-pill" id="profile-btn" aria-label="내 프로필 변경">
+          <span id="top-room-text">친구 방 참여</span>
+        </button>
+        <button type="button" class="pill-btn" id="copy-invite-btn" hidden>링크 복사</button>
+        <button type="button" class="pill-btn" id="profile-btn" aria-label="프로필 설정">
           <span class="mini-avatar" id="my-avatar-dot">나</span>
           <span id="my-nickname-label">집중러</span>
         </button>
       </div>
     </header>
 
-    <main class="main-grid">
-      <!-- Left: Sculpted Clay Timer + Wallet -->
-      <section class="clay-card hero-stage" aria-label="집중 타이머 및 가상 장부">
-        <div class="hero-copy">
-          <h1>집중할 시간을<br>먼저 맡겨두세요.</h1>
-          <p class="hero-lead">설정한 가상 보증금을 걸고 끝까지 집중해 보세요. 흔들려 차감되더라도 추가 집중으로 1/5 속도로 다시 되찾을 수 있어요.</p>
+    <!-- Top Live Presence Board: 집중 중 vs 휴식 -->
+    <section class="clay-card presence-board" aria-label="실시간 집중 및 휴식 현황">
+      <div class="presence-bar">
+        <div class="presence-room-info">
+          <strong id="active-room-name">내 집중 보드</strong>
+          <span class="code-chip" id="active-room-code" hidden>CODE</span>
+          <span class="latency-chip" id="ws-latency-text" hidden>1ms</span>
+        </div>
+        <div class="presence-bar-actions">
+          <button type="button" class="mini-chip" id="quick-cheer-btn" hidden>전체 응원</button>
+          <button type="button" class="mini-chip chip-danger" id="leave-room-btn" hidden>방 나가기</button>
+          <button type="button" class="mini-chip chip-accent" id="open-room-modal-btn">+ 친구와 함께</button>
+        </div>
+      </div>
+
+      <div class="presence-zones">
+        <div class="zone-tray zone-focus">
+          <div class="zone-head">
+            <span class="zone-indicator dot-focus"></span>
+            <h2>집중 중</h2>
+            <span class="zone-count" id="focus-zone-count">0</span>
+          </div>
+          <div class="zone-list" id="focus-zone-list"></div>
         </div>
 
+        <div class="zone-tray zone-rest">
+          <div class="zone-head">
+            <span class="zone-indicator dot-rest"></span>
+            <h2>휴식</h2>
+            <span class="zone-count" id="rest-zone-count">0</span>
+          </div>
+          <div class="zone-list" id="rest-zone-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Unified Main Cockpit (Timer + Controls side-by-side, exact equal height) -->
+    <main class="cockpit-grid">
+      <!-- Left: 3D Clay Timer + Compact Wallet -->
+      <section class="clay-card timer-card" aria-label="집중 타이머">
         <div class="dial-wrapper">
           <div class="clay-dial" id="timer-ring" data-tone="idle" style="--progress: 0%;">
             <div class="dial-well">
-              <span class="dial-badge" id="session-status">시작 전</span>
+              <span class="dial-badge" id="session-status">대기</span>
               <strong class="dial-time" id="timer-value">25:00</strong>
-              <span class="dial-caption" id="timer-caption">집중 준비 완료</span>
+              <span class="dial-caption" id="timer-caption">준비 완료</span>
             </div>
           </div>
         </div>
 
-        <div class="ledger-grid" aria-label="가상 보증금 잔액 현황">
-          <div class="clay-stat">
-            <span class="stat-label" id="balance-caption">가용 가상 잔액</span>
-            <strong class="stat-value" id="balance-value">0원</strong>
-            <button type="button" class="text-link-btn" id="refill-balance-btn" hidden>잔액 다시 채우기</button>
+        <div class="ledger-strip" aria-label="보증금 현황">
+          <div class="ledger-cell">
+            <span class="cell-label" id="balance-caption">가용 잔액</span>
+            <strong class="cell-value" id="balance-value">0원</strong>
+            <button type="button" class="inline-link" id="refill-balance-btn" hidden>채우기</button>
           </div>
-          <div class="clay-stat stat-loss">
-            <span class="stat-label">미복구 손실액</span>
-            <strong class="stat-value" id="loss-value">0원</strong>
+          <div class="ledger-cell cell-loss">
+            <span class="cell-label">미복구 손실</span>
+            <strong class="cell-value" id="loss-value">0원</strong>
           </div>
-          <div class="clay-stat stat-return">
-            <span class="stat-label">누적 반환액</span>
-            <strong class="stat-value" id="returned-value">0원</strong>
+          <div class="ledger-cell cell-return">
+            <span class="cell-label">누적 반환</span>
+            <strong class="cell-value" id="returned-value">0원</strong>
           </div>
         </div>
       </section>
 
-      <!-- Right: Setup / Live Session Controls -->
-      <section class="clay-card control-panel" aria-label="집중 설정 및 세션 제어">
+      <!-- Right: Setup OR Active Session -->
+      <section class="clay-card control-card" aria-label="집중 제어">
         <!-- Setup View -->
         <div id="setup-view">
-          <div class="panel-head">
-            <div>
-              <h2>집중 약속 정하기</h2>
-              <p>한 번 저장해 두면 다음부터 원터치로 바로 시작해요.</p>
+          <div class="card-head">
+            <h2>집중 설정</h2>
+            <div class="preset-group" aria-label="빠른 선택">
+              <button type="button" class="mini-chip" data-preset="3000,25,300">25분</button>
+              <button type="button" class="mini-chip" data-preset="5000,50,500">50분</button>
+              <button type="button" class="mini-chip" data-preset="10000,90,500">90분</button>
             </div>
-            <span class="clay-tag tag-blue" id="mode-label">준비 중</span>
-          </div>
-
-          <div class="preset-row" aria-label="빠른 설정 프리셋">
-            <button type="button" class="clay-chip" data-preset="3000,25,300">25분 · 3,000원</button>
-            <button type="button" class="clay-chip" data-preset="5000,50,500">50분 · 5,000원</button>
-            <button type="button" class="clay-chip" data-preset="10000,90,500">90분 · 10,000원</button>
           </div>
 
           <div class="form-grid">
             <div class="field field-full">
               <label for="deposit">가상 보증금</label>
               <div class="clay-input-wrap">
-                <input id="deposit" type="number" inputmode="numeric" min="1" step="100" placeholder="예: 5000">
+                <input id="deposit" type="number" inputmode="numeric" min="1" step="100" placeholder="5000">
                 <span class="unit">원</span>
               </div>
-              <small id="deposit-help">첫 시작 시 입력한 금액이 가상 잔액의 시작값이 됩니다.</small>
             </div>
 
             <div class="field">
               <label for="duration">집중 시간</label>
               <div class="clay-input-wrap">
-                <input id="duration" type="number" inputmode="numeric" min="1" step="1" placeholder="예: 25">
+                <input id="duration" type="number" inputmode="numeric" min="1" step="1" placeholder="25">
                 <span class="unit">분</span>
               </div>
             </div>
 
             <div class="field">
-              <label for="rate">분당 차감률</label>
+              <label for="rate">분당 차감</label>
               <div class="clay-input-wrap">
-                <input id="rate" type="number" inputmode="numeric" min="1" step="50" placeholder="예: 500">
+                <input id="rate" type="number" inputmode="numeric" min="1" step="50" placeholder="500">
                 <span class="unit">원/분</span>
               </div>
             </div>
           </div>
 
           <details class="rules-drawer">
-            <summary>세부 차감 · 복구 규칙 설정</summary>
+            <summary>세부 규칙</summary>
             <div class="rules-grid">
               <div class="field">
                 <label for="away-rule">30초 유예 초과 시</label>
                 <select id="away-rule" class="clay-select">
-                  <option value="overage">유예 초과분만 차감</option>
-                  <option value="whole">이탈 전체 시간 차감</option>
+                  <option value="overage">초과분만 차감</option>
+                  <option value="whole">전체 이탈 차감</option>
                 </select>
               </div>
               <div class="field">
-                <label for="early-rule">중도 종료 차감 기준</label>
+                <label for="early-rule">중도 종료 시</label>
                 <select id="early-rule" class="clay-select">
-                  <option value="ratio">보증금 × 남은 시간 비율</option>
-                  <option value="rate">분당 차감률 × 남은 시간</option>
+                  <option value="ratio">남은 시간 비율</option>
+                  <option value="rate">분당 차감률 × 남은 분</option>
                 </select>
               </div>
               <div class="field">
-                <label for="recovery-rule">과거 손실 복구 기준</label>
+                <label for="recovery-rule">손실 복구 기준</label>
                 <select id="recovery-rule" class="clay-select">
-                  <option value="saved">손실 당시 차감률의 1/5</option>
-                  <option value="current">현재 설정 차감률의 1/5</option>
+                  <option value="saved">당시 차감률의 1/5</option>
+                  <option value="current">현재 차감률의 1/5</option>
                 </select>
               </div>
             </div>
-            <p class="rules-hint">일반 이탈 30초 유예, 세션당 1회 최대 3분 긴급 예외권, 손실 복구 속도 1/5은 고정 규칙입니다.</p>
           </details>
 
           <div class="cta-stack">
-            <button type="button" class="clay-btn btn-primary btn-lg" id="start-focus">보증금 걸고 집중 시작</button>
+            <button type="button" class="clay-btn btn-primary btn-lg" id="start-focus">집중 시작</button>
             <div class="cta-subrow">
-              <button type="button" class="clay-btn btn-mint" id="recovery-start">손실 복구 집중</button>
+              <button type="button" class="clay-btn btn-mint" id="recovery-start">손실 복구</button>
               <button type="button" class="clay-btn btn-soft" id="save-settings">설정 저장</button>
             </div>
-          </div>
-
-          <div class="saved-foot">
-            <span id="saved-settings">저장된 설정이 없습니다.</span>
-            <button type="button" class="text-link-btn" id="reset-settings">저장값 불러오기</button>
           </div>
         </div>
 
         <!-- Active Session View -->
         <div id="session-view" hidden>
-          <div class="panel-head">
-            <div>
-              <h2 id="session-heading">집중 세션</h2>
-              <p>시작 시 확정된 보증금과 규칙으로 진행 중이에요.</p>
-            </div>
-            <span class="clay-tag tag-blue" id="mode-label-live">집중 중</span>
+          <div class="card-head">
+            <h2 id="session-heading">집중 진행 중</h2>
+            <span class="status-tag" id="mode-label-live">진행 중</span>
           </div>
 
           <div class="session-metrics">
             <div class="metric-row">
-              <span>이번 세션 남은 예치액</span>
+              <span>남은 예치액</span>
               <strong id="session-deposit">0원</strong>
             </div>
             <div class="metric-row">
-              <span>현재 미복구 손실액</span>
+              <span>미복구 손실</span>
               <strong id="session-loss">0원</strong>
             </div>
             <div class="metric-row">
-              <span>적용 차감률 / 복구율</span>
+              <span>적용 비율</span>
               <strong id="session-rate-info">0원/분</strong>
             </div>
           </div>
@@ -197,159 +207,126 @@
           <div class="session-banner" id="session-message" aria-live="polite"></div>
 
           <div class="session-controls">
-            <button type="button" class="clay-btn btn-amber" id="exception-button">긴급 예외권 (1회 · 3분)</button>
+            <button type="button" class="clay-btn btn-amber" id="exception-button">긴급 예외권 (3분)</button>
             <button type="button" class="clay-btn btn-coral" id="stop-focus">중도 종료</button>
           </div>
 
           <div class="session-finish-row">
-            <button type="button" class="clay-btn btn-mint btn-lg" id="finish-focus" hidden>집중 완료 확정 및 반환</button>
-            <button type="button" class="clay-btn btn-soft btn-lg" id="return-remainder" hidden>남은 예치액 잔액으로 반환</button>
+            <button type="button" class="clay-btn btn-mint btn-lg" id="finish-focus" hidden>완료 확정 및 반환</button>
+            <button type="button" class="clay-btn btn-soft btn-lg" id="return-remainder" hidden>남은 예치액 반환</button>
           </div>
 
           <div class="verify-grid" id="confirm-unverified" hidden>
-            <button type="button" class="clay-btn btn-mint" id="verify-success">집중 완료로 확인</button>
-            <button type="button" class="clay-btn btn-coral" id="verify-failure">실패로 판정</button>
+            <button type="button" class="clay-btn btn-mint" id="verify-success">완료 확인</button>
+            <button type="button" class="clay-btn btn-coral" id="verify-failure">실패 판정</button>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- Multiplayer Real-Time Study Lounge (Cloudflare Durable Objects + WebSockets) -->
-    <section class="clay-card multi-section" id="multi-lounge" aria-label="친구와 함께 실시간 집중 방">
-      <div class="multi-header">
-        <div class="multi-title-group">
-          <h2>친구와 함께 집중 스터디룸</h2>
-          <p>방 코드를 공유하면 친구의 타이머, 화면 이탈, 보증금 현황이 실시간으로 함께 보입니다.</p>
+    <!-- Compact Activity Strip (Equal-height Live Feed & Personal History) -->
+    <section class="activity-grid" aria-label="기록">
+      <div class="clay-card log-card">
+        <div class="log-head">
+          <h3>방 활동</h3>
+          <span class="log-count" id="feed-count">0</span>
         </div>
-        <div class="multi-status-cluster" id="room-live-meta" hidden>
-          <span class="latency-pill" id="ws-latency-pill">
-            <i class="pulse-dot"></i>
-            <span id="ws-latency-text">연결 중...</span>
-          </span>
-          <button type="button" class="clay-btn btn-soft btn-sm" id="copy-invite-btn">초대 링크 복사</button>
-          <button type="button" class="clay-btn btn-coral-soft btn-sm" id="leave-room-btn">방 나가기</button>
+        <div class="log-list" id="room-feed-list">
+          <p class="empty-copy">방에 참여하면 친구들의 기록이 표시됩니다.</p>
         </div>
       </div>
 
-      <!-- Not in a room yet -->
-      <div class="room-entry" id="room-entry-view">
-        <div class="entry-card clay-inset-box">
-          <h3>새 스터디룸 만들기</h3>
-          <p>방 이름을 적고 만들면 바로 공유 링크와 6자리 코드가 생성돼요.</p>
-          <div class="entry-row">
-            <div class="clay-input-wrap">
-              <input id="create-room-name" type="text" maxlength="28" placeholder="예: 정동고 기말 야자방">
-            </div>
-            <button type="button" class="clay-btn btn-primary" id="create-room-btn">방 만들기</button>
-          </div>
+      <div class="clay-card log-card">
+        <div class="log-head">
+          <h3>내 기록</h3>
+          <span class="log-count" id="history-count">0</span>
         </div>
-
-        <div class="entry-card clay-inset-box">
-          <h3>친구 방 코드로 입장</h3>
-          <p>친구가 보낸 6자리 방 코드를 입력하면 즉시 연결됩니다.</p>
-          <div class="entry-row">
-            <div class="clay-input-wrap">
-              <input id="join-room-code" type="text" maxlength="12" placeholder="예: K7M4P2" autocomplete="off">
-            </div>
-            <button type="button" class="clay-btn btn-mint" id="join-room-btn">입장하기</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Active room view -->
-      <div class="room-active" id="room-active-view" hidden>
-        <div class="room-banner clay-inset-box">
-          <div class="room-id-block">
-            <strong id="active-room-name">스터디룸</strong>
-            <span class="room-code-badge" id="active-room-code">CODE</span>
-            <span class="room-count-text" id="active-room-count">접속 1명</span>
-          </div>
-          <div class="room-quick-cheers">
-            <span class="quick-label">방 전체 응원</span>
-            <button type="button" class="clay-chip chip-small" data-room-cheer="다들 화이팅!">화이팅!</button>
-            <button type="button" class="clay-chip chip-small" data-room-cheer="끝까지 집중 ON!">집중 ON</button>
-            <button type="button" class="clay-chip chip-small" data-room-cheer="물 한 모금 마시고 고!">잠깐 숨고르기</button>
-          </div>
-        </div>
-
-        <div class="room-workspace-grid">
-          <div class="members-pane">
-            <div class="pane-head">
-              <h3>참여 중인 친구</h3>
-              <span id="members-focus-summary">0명 집중 중</span>
-            </div>
-            <div class="members-grid" id="members-grid"></div>
-          </div>
-
-          <div class="feed-pane clay-inset-box">
-            <div class="pane-head">
-              <h3>실시간 활동 피드</h3>
-              <span id="feed-count">0건</span>
-            </div>
-            <div class="room-feed-list" id="room-feed-list">
-              <p class="empty-copy">방에 입장한 친구들의 집중 기록이 여기에 실시간으로 표시됩니다.</p>
-            </div>
-          </div>
+        <div class="log-list" id="history-list">
+          <p class="empty-copy">아직 기록이 없습니다.</p>
         </div>
       </div>
     </section>
 
-    <!-- Local Personal History + Technical Notice -->
-    <section class="bottom-grid">
-      <div class="clay-card history-card" aria-label="내 최근 집중 기록">
-        <div class="pane-head">
-          <h2>내 최근 기록</h2>
-          <span class="clay-tag tag-soft" id="history-count">0건</span>
-        </div>
-        <div class="history-list" id="history-list">
-          <p class="empty-copy">아직 집중 기록이 없습니다.</p>
-        </div>
-      </div>
-
-      <div class="clay-card notice-card" aria-label="동작 방식 및 안내">
-        <h2>감지 방식과 안내</h2>
-        <p class="notice-copy">
-          이 웹앱은 가상 보증금 기반 집중 타이머입니다. 브라우저 화면 이탈을 감지하며, 다른 앱을 강제 차단하거나 실제 금전을 결제하지 않습니다.
-          화면 잠금과 앱 전환은 기기 환경에 따라 유사하게 감지될 수 있으며, 강제 종료로 기록이 끊긴 세션은 미확인 상태로 남아 직접 판정할 수 있습니다.
-        </p>
-        <p class="notice-copy">
-          개인 장부와 설정은 이 기기에 자동 저장되며, 친구 스터디룸은 접속 중인 친구들과 실시간으로 동기화됩니다.
-        </p>
-      </div>
-    </section>
+    <footer class="quiet-foot">
+      <span>가상 보증금 집중 타이머</span>
+      <button type="button" class="inline-link" id="open-help-btn">작동 안내</button>
+    </footer>
   </div>
 
-  <!-- Profile / Room-Entry Nickname Modal (Claymorphism) -->
+  <!-- Room Create / Join Modal -->
+  <div class="modal-backdrop" id="room-modal" hidden>
+    <div class="clay-card modal-card" role="dialog" aria-modal="true" aria-labelledby="room-modal-title">
+      <div class="card-head">
+        <h2 id="room-modal-title">친구 스터디룸</h2>
+        <button type="button" class="mini-chip" id="room-modal-close">닫기</button>
+      </div>
+
+      <div class="modal-block">
+        <label for="create-room-name">새 방 만들기</label>
+        <div class="entry-row">
+          <div class="clay-input-wrap">
+            <input id="create-room-name" type="text" maxlength="24" placeholder="방 이름 (예: 야자방)">
+          </div>
+          <button type="button" class="clay-btn btn-primary btn-sm" id="create-room-btn">생성</button>
+        </div>
+      </div>
+
+      <div class="modal-block">
+        <label for="join-room-code">방 코드로 입장</label>
+        <div class="entry-row">
+          <div class="clay-input-wrap">
+            <input id="join-room-code" type="text" maxlength="12" placeholder="6자리 코드" autocomplete="off">
+          </div>
+          <button type="button" class="clay-btn btn-mint btn-sm" id="join-room-btn">입장</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Profile / Room-Entry Nickname Modal -->
   <div class="modal-backdrop" id="profile-modal" hidden>
     <div class="clay-card modal-card" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
-      <div class="panel-head">
-        <div>
-          <h2 id="profile-modal-title">내 프로필 설정</h2>
-          <p id="profile-modal-desc">친구 스터디룸에 표시될 닉네임과 클레이 컬러를 골라요.</p>
-        </div>
-        <span class="room-code-badge" id="profile-modal-room-badge" hidden>CODE</span>
+      <div class="card-head">
+        <h2 id="profile-modal-title">프로필 설정</h2>
+        <span class="code-chip" id="profile-modal-room-badge" hidden>CODE</span>
       </div>
       <div class="field">
         <label for="profile-nickname-input">닉네임</label>
         <div class="clay-input-wrap">
-          <input id="profile-nickname-input" type="text" maxlength="16" placeholder="예: 민수, 정동고 2-3">
+          <input id="profile-nickname-input" type="text" maxlength="16" placeholder="닉네임 입력">
         </div>
       </div>
       <div class="field">
-        <label>아바타 클레이 컬러</label>
+        <label>아바타 색상</label>
         <div class="color-swatches" id="color-swatches">
-          <button type="button" class="swatch" data-color="#5B7CFA" style="--swatch:#5B7CFA" aria-label="코발트 블루"></button>
-          <button type="button" class="swatch" data-color="#2EC486" style="--swatch:#2EC486" aria-label="민트 그린"></button>
-          <button type="button" class="swatch" data-color="#FF8A5B" style="--swatch:#FF8A5B" aria-label="피치 코랄"></button>
-          <button type="button" class="swatch" data-color="#FF6B8B" style="--swatch:#FF6B8B" aria-label="로즈 핑크"></button>
-          <button type="button" class="swatch" data-color="#FFB03B" style="--swatch:#FFB03B" aria-label="애프리콧 옐로"></button>
-          <button type="button" class="swatch" data-color="#38BDF8" style="--swatch:#38BDF8" aria-label="스카이 블루"></button>
+          <button type="button" class="swatch" data-color="#5B7CFA" style="--swatch:#5B7CFA" aria-label="블루"></button>
+          <button type="button" class="swatch" data-color="#2EC486" style="--swatch:#2EC486" aria-label="민트"></button>
+          <button type="button" class="swatch" data-color="#FF8A5B" style="--swatch:#FF8A5B" aria-label="피치"></button>
+          <button type="button" class="swatch" data-color="#FF6B8B" style="--swatch:#FF6B8B" aria-label="로즈"></button>
+          <button type="button" class="swatch" data-color="#FFB03B" style="--swatch:#FFB03B" aria-label="앰버"></button>
+          <button type="button" class="swatch" data-color="#38BDF8" style="--swatch:#38BDF8" aria-label="스카이"></button>
         </div>
       </div>
       <div class="modal-actions">
         <button type="button" class="clay-btn btn-soft" id="profile-cancel">닫기</button>
-        <button type="button" class="clay-btn btn-primary" id="profile-save">저장하기</button>
+        <button type="button" class="clay-btn btn-primary" id="profile-save">저장</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Compact Help Modal -->
+  <div class="modal-backdrop" id="help-modal" hidden>
+    <div class="clay-card modal-card" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+      <div class="card-head">
+        <h2 id="help-modal-title">작동 안내</h2>
+        <button type="button" class="mini-chip" id="help-modal-close">닫기</button>
+      </div>
+      <ul class="help-list">
+        <li>실제 결제나 앱 강제 차단 없이 가상 보증금으로 집중을 돕습니다.</li>
+        <li>화면을 벗어나면 30초 유예 후 차감되며, 긴급 예외권(1회·3분)을 쓸 수 있습니다.</li>
+        <li>차감된 금액은 추가 집중으로 1/5 속도로 실시간 복구됩니다.</li>
+        <li>화면 잠금과 앱 전환은 기기에 따라 구분되지 않을 수 있습니다.</li>
+      </ul>
     </div>
   </div>
 
