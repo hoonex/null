@@ -860,6 +860,10 @@ summary:focus-visible {
   margin-top: auto;
 }
 
+.session-controls .btn-lg {
+  grid-column: 1 / -1;
+}
+
 .session-finish-row,
 .verify-grid {
   display: grid;

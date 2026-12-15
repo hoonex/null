@@ -298,10 +298,12 @@
       x.type === "recovery" ? `+${money(x.rate / 5)}원/분` : `-${money(x.rate)}원/분`;
 
     const exBtn = $("#exception-button");
+    exBtn.hidden = x.type !== "focus";
     exBtn.disabled = x.type !== "focus" || x.usedException || x.status !== "running";
     exBtn.textContent = x.usedException ? "예외권 사용됨" : x.exceptionArmed ? "예외권 켜짐" : "긴급 예외권 (3분)";
 
     $("#stop-focus").hidden = x.type !== "focus" || x.status !== "running";
+    $("#stop-recovery").hidden = x.type !== "recovery" || x.status !== "running";
     $("#finish-focus").hidden = x.status !== "awaiting";
     $("#return-remainder").hidden = x.status !== "failed" || x.type !== "focus" || x.remaining <= 0;
     $("#confirm-unverified").hidden = x.status !== "unverified";
@@ -457,6 +459,16 @@
     flash(`중도 종료로 ${money(loss)}원 차감`, "warning");
   }
 
+  function stopRecovery() {
+    const x = state.active;
+    if (!x || x.type !== "recovery" || x.status !== "running") return;
+    const gained = Math.round(state.wallet.totalRecovered - x.recoveredAtStart);
+    addHistory("복구 집중 종료", `+${money(gained)}원 복구`);
+    sendRoomEvent("recovery_complete", `${state.profile.nickname} · ${money(gained)}원 복구 완료`, gained);
+    closeSession("복구 집중 종료");
+    flash(gained > 0 ? `${money(gained)}원 복구 후 돌아왔습니다!` : "복구 세션을 종료했습니다.", "success");
+  }
+
   function refundRemainder() {
     const x = state.active;
     if (!x || x.status !== "failed" || x.type !== "focus" || x.remaining <= 0) return;
@@ -561,6 +573,7 @@
         loss.recovered += amount;
         minutes -= amount / rate;
         state.wallet.totalRecovered += amount;
+        state.wallet.balance += amount;
       }
     } else {
       let amount = (x.rate / 5) * minutes;
@@ -571,6 +584,7 @@
         loss.recovered += got;
         amount -= got;
         state.wallet.totalRecovered += got;
+        state.wallet.balance += got;
       }
     }
   }
@@ -1157,6 +1171,7 @@
     $("#recovery-start").addEventListener("click", startRecovery);
     $("#exception-button").addEventListener("click", toggleException);
     $("#stop-focus").addEventListener("click", stopEarly);
+    $("#stop-recovery").addEventListener("click", stopRecovery);
     $("#finish-focus").addEventListener("click", finishSession);
     $("#return-remainder").addEventListener("click", refundRemainder);
     $("#verify-success").addEventListener("click", () => verifyUnconfirmed("success"));
