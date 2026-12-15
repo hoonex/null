@@ -1,160 +1,42 @@
-const find = selector => document.querySelector(selector);
-const tabs = document.querySelectorAll('nav button');
-const questions = [...samples];
-const search = find('#search input');
-let brief = true;
-let selected = samples[0];
-
-function show(id) {
-  for (const tab of tabs) {
-    const section = document.getElementById(tab.getAttribute('aria-controls'));
-    section.classList.toggle('active', section.id === id);
-    if (section.id === id) tab.setAttribute('aria-current', 'page');
-    else tab.removeAttribute('aria-current');
-  }
-}
-
-for (const tab of tabs) {
-  tab.onclick = () => show(tab.getAttribute('aria-controls'));
-}
-
-function displayQuestion(item) {
-  selected = item;
-  find('#question').textContent = item.question;
-  find('#snippet').hidden = !item.command;
-  find('code').textContent = item.command || '';
-  find('#info').textContent = item.command
-    ? (brief ? item.info : item.command + ' 명령을 사용해 보세요. ' + item.info)
-    : '질문을 등록했어요. 아직 준비된 답변이 없어요.';
-  find('#register .body').scrollTop = 0;
-}
-
-function renderList() {
-  const term = search.value.trim().toLowerCase();
-  const matches = questions.filter(item =>
-    [item.question, item.command || ''].some(value => value.toLowerCase().includes(term))
-  );
-  find('#count').textContent = matches.length + '개';
-  find('#query').textContent = term ? search.value : '어떤 질문이 등록돼 있어?';
-  const items = find('#items');
-  items.replaceChildren();
-  matches.forEach(item => {
-    const button = document.createElement('button');
-    button.textContent = item.question;
-    button.onclick = () => {
-      displayQuestion(item);
-      show('register');
-    };
-    items.append(button);
-  });
-  if (!matches.length) {
-    const empty = document.createElement('p');
-    empty.textContent = '일치하는 질문이 없어요.';
-    items.append(empty);
-  }
-  find('#list .body').scrollTop = 0;
-}
-
-function register(question) {
-  let item = questions.find(entry => entry.question === question);
-  if (!item) {
-    item = { question };
-    questions.unshift(item);
-  }
-  search.value = '';
-  renderList();
-  displayQuestion(item);
-  show('register');
-}
-
-function message(text) {
-  if (!['/caveman', '$caveman', 'stop caveman'].includes(text)) {
-    register(text);
-    return;
-  }
-  brief = text !== 'stop caveman';
-  find('#mode').textContent = text;
-  find('#notice').textContent = brief ? '짧은 답변 모드를 켰어요.' : '기본 모드로 돌아왔어요.';
-  find('#hint').textContent = brief ? '종료하려면 stop caveman을 입력하세요.' : '다시 켜려면 /caveman 입력';
-  for (const badge of document.querySelectorAll('small:not(#count)')) {
-    badge.textContent = brief ? '짧게' : '기본';
-  }
-  displayQuestion(selected);
-  show('home');
-}
-
-function onSubmit(id, action) {
-  const form = find(id);
-  form.onsubmit = event => {
-    event.preventDefault();
-    const value = form.querySelector('input').value.trim();
-    if (!value) return;
-    form.reset();
-    action(value);
-  };
-}
-
-onSubmit('#message', message);
-onSubmit('#add', register);
-search.oninput = renderList;
-find('#search').onsubmit = event => {
-  event.preventDefault();
-  renderList();
-  show('list');
-};
-
-find('#copy').onclick = async () => {
-  const item = selected;
-  try {
-    await navigator.clipboard.writeText(item.command);
-    if (selected === item) find('#info').textContent = '명령어를 복사했어요.';
-  } catch {
-    if (selected === item) find('#info').textContent = '명령어를 선택해 직접 복사해 주세요.';
-  }
-};
-
-for (const example of samples.slice(0, 2)) {
-  const button = document.createElement('button');
-  button.textContent = example.question;
-  button.onclick = () => register(example.question);
-  find('#examples').append(button);
-}
-
-displayQuestion(selected);
-renderList();
-
-// Let the sun move with the page without changing how the chat panels scroll.
-const sun = find('.sun');
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let progress = 0;
-let target = 0;
-let frame;
-
-function paintSun() {
-  sun.style.setProperty('--rise', reducedMotion.matches ? '0%' : progress * -10 + '%');
-}
-
-function animateSun() {
-  progress += (target - progress) * 0.12;
-  if (Math.abs(target - progress) < 0.0005) progress = target;
-  paintSun();
-  frame = progress === target ? null : requestAnimationFrame(animateSun);
-}
-
-function trackScroll() {
-  const range = document.documentElement.scrollHeight - innerHeight;
-  target = range > 0 ? Math.min(1, Math.max(0, scrollY / range)) : 0;
-  if (reducedMotion.matches) return paintSun();
-  if (!frame && progress !== target) frame = requestAnimationFrame(animateSun);
-}
-
-window.__seek = ratio => {
-  cancelAnimationFrame(frame);
-  frame = null;
-  progress = target = ratio;
-  paintSun();
-};
-addEventListener('scroll', trackScroll, { passive: true });
-addEventListener('resize', trackScroll);
-reducedMotion.addEventListener('change', trackScroll);
-trackScroll();
+(() => {
+"use strict";
+const KEY="focus-vault.v1",GRACE_MS=30000,EXCEPTION_MS=180000;
+const $=s=>document.querySelector(s),money=n=>new Intl.NumberFormat("ko-KR",{maximumFractionDigits:0}).format(Math.max(0,Math.round(n||0)));
+const timeText=n=>{n=Math.max(0,Math.floor(n));const h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=n%60;return (h?[h,m,s]:[m,s]).map(v=>String(v).padStart(2,"0")).join(":")};
+const uid=()=>crypto.randomUUID();
+const blank=()=>({version:1,settings:{deposit:"",durationMin:"",rate:"",awayRule:"",earlyRule:"",recoveryRule:""},wallet:{initialized:false,balance:0,losses:[],totalReturned:0,totalDeducted:0,totalRecovered:0},active:null,history:[],lastSeenAt:Date.now()});
+function load(){try{const x=JSON.parse(localStorage.getItem(KEY)||"null");if(!x||x.version!==1)return blank();const b=blank();return {...b,...x,settings:{...b.settings,...(x.settings||{})},wallet:{...b.wallet,...(x.wallet||{})},history:Array.isArray(x.history)?x.history:[]}}catch{return blank()}}
+let state=load(),ticker=null,lastPaint=0,toastTimer=null;
+function save(){state.lastSeenAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify(state));$("#storage-state").textContent="이 기기에 저장"}catch{$("#storage-state").textContent="저장 공간 오류"}renderLedger()}
+function flash(msg,tone=""){const n=$("#toast");n.textContent=msg;n.dataset.tone=tone;n.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>n.hidden=true,3200)}
+function formSettings(){return {deposit:Number($("#deposit").value),durationMin:Number($("#duration").value),rate:Number($("#rate").value),awayRule:$("#away-rule").value,earlyRule:$("#early-rule").value,recoveryRule:$("#recovery-rule").value}}
+function validate(s){if(!Number.isSafeInteger(s.deposit)||s.deposit<=0){flash("보증금은 1원 이상의 정수로 입력하세요.","error");$("#deposit").focus();return false}if(!Number.isSafeInteger(s.durationMin)||s.durationMin<=0){flash("집중 시간은 1분 이상의 정수로 입력하세요.","error");$("#duration").focus();return false}if(!Number.isSafeInteger(s.rate)||s.rate<=0){flash("분당 차감률은 1원 이상의 정수로 입력하세요.","error");$("#rate").focus();return false}if(!s.awayRule||!s.earlyRule||!s.recoveryRule){flash("미확정 계산 기준을 모두 선택해야 합니다.","error");return false}return true}
+function syncForm(){const s=state.settings;if(document.activeElement?.id!=="deposit")$("#deposit").value=s.deposit||"";if(document.activeElement?.id!=="duration")$("#duration").value=s.durationMin||"";if(document.activeElement?.id!=="rate")$("#rate").value=s.rate||"";$("#away-rule").value=s.awayRule||"";$("#early-rule").value=s.earlyRule||"";$("#recovery-rule").value=s.recoveryRule||"";$("#saved-settings").textContent=s.deposit?"저장된 기준 · "+money(s.deposit)+"원 · "+s.durationMin+"분 · "+money(s.rate)+"원/분":"아직 저장된 설정이 없습니다."}
+function lossOutstanding(){return state.wallet.losses.reduce((sum,x)=>sum+Math.max(0,x.amount-x.recovered),0)}
+function addHistory(title,value=""){state.history.unshift({id:uid(),at:Date.now(),title,value});state.history=state.history.slice(0,60)}
+function renderHistory(){const host=$("#history-list");host.replaceChildren();$("#history-count").textContent=state.history.length+"건";const items=state.history.slice(0,5);if(!items.length){const p=document.createElement("p");p.className="empty-history";p.textContent="아직 기록이 없습니다.";host.append(p);return}for(const item of items){const row=document.createElement("div"),left=document.createElement("div"),title=document.createElement("strong"),date=document.createElement("span"),value=document.createElement("b");row.className="history-row";title.textContent=item.title;date.textContent=new Date(item.at).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});value.textContent=item.value||"";left.append(title,date);row.append(left,value);host.append(row)}}
+function renderLedger(){$("#balance-value").textContent=money(state.wallet.balance)+"원";$("#loss-value").textContent=money(lossOutstanding())+"원";$("#returned-value").textContent=money(state.wallet.totalReturned)+"원";$("#balance-caption").textContent=state.wallet.initialized?"가용 가상 잔액":"첫 보증금 저장 후 생성";$("#recovery-start").disabled=!!state.active||lossOutstanding()<1;$("#start-focus").disabled=!!state.active;$("#deposit-help").textContent=state.wallet.initialized?"현재 가용액 "+money(state.wallet.balance)+"원 안에서 예치할 수 있습니다.":"첫 시작 시 입력한 보증금이 가상 잔액의 시작값입니다.";renderHistory()}
+function setView(){const active=!!state.active;$("#setup-view").hidden=active;$("#session-view").hidden=!active;renderLedger();renderSession()}
+function timerLeft(at=Date.now()){return state.active?Math.max(0,(state.active.endsAt-at)/1000):0}
+function renderSession(){const x=state.active;if(!x)return;const now=Date.now(),elapsed=Math.max(0,Math.min(x.durationMs,now-x.startedAt)),p=x.durationMs?Math.min(1,elapsed/x.durationMs):0;$("#timer-value").textContent=timeText(timerLeft(now));$("#timer-ring").style.setProperty("--progress",(p*100)+"%");$("#timer-caption").textContent=x.type==="recovery"?"복구 집중 남은 시간":x.status==="unverified"?"종료 상태 확인 필요":x.status==="awaiting"?"집중 시간 종료":"남은 집중 시간";$("#session-status").textContent=x.status==="running"?"진행 중":x.status==="awaiting"?"완료 확인":x.status==="unverified"?"미확인":"실패";$("#mode-label-live").textContent=x.type==="recovery"?"손실 복구":x.status==="unverified"?"미확인 세션":"집중 진행 중";$("#session-heading").textContent=x.type==="recovery"?"손실 복구":"집중 세션";$("#session-deposit").textContent=x.type==="recovery"?"복구 세션":money(x.remaining)+"원";$("#session-loss").textContent=money(lossOutstanding())+"원";$("#exception-button").disabled=x.type!=="focus"||x.usedException||x.status!=="running";$("#exception-button").textContent=x.usedException?"예외권 사용 완료":x.exceptionArmed?"예외권 준비됨 · 화면 이동 가능":"긴급 예외권 사용";$("#exception-button").classList.toggle("is-armed",!!x.exceptionArmed);$("#stop-focus").hidden=x.type!=="focus"||x.status!=="running";$("#finish-focus").hidden=x.status!=="awaiting";$("#confirm-unverified").hidden=x.status!=="unverified";$("#return-remainder").hidden=x.status!=="failed"||x.type!=="focus"||x.remaining<=0;$("#session-message").textContent=sessionMessage(x);$("#session-message").dataset.tone=x.status==="unverified"?"warning":x.status==="failed"?"danger":""}
+function sessionMessage(x){if(x.status==="unverified")return "브라우저가 종료되었거나 기록이 끊겨 종료 여부를 확인할 수 없습니다. 자동 성공이나 자동 차감은 하지 않습니다.";if(x.status==="awaiting")return x.type==="recovery"?"복구 시간이 끝났습니다. 완료를 확인하면 세션 기록을 닫습니다.":"목표 시간이 끝났습니다. 실제로 집중을 마쳤다면 완료를 확정하세요.";if(x.status==="failed")return "세션이 중도 종료되었습니다. 남은 예치액은 아직 반환하지 않았습니다.";if(x.type==="recovery")return "이 화면이 보이는 동안에만 복구가 진행됩니다. 남은 손실액을 초과해 복구하지 않습니다.";return x.hadPenalty?"차감 기록이 반영되었습니다. 남은 시간까지 집중을 이어가세요.":"화면을 벗어나면 이탈 시간과 유예 기준을 확인합니다."}
+function startFocus(){const s=formSettings();if(!validate(s))return;state.settings=s;if(!state.wallet.initialized){state.wallet.initialized=true;state.wallet.balance=s.deposit}if(state.wallet.balance<s.deposit){save();flash("가용 잔액이 보증금보다 적습니다. 보증금을 낮추거나 손실을 복구하세요.","error");return}state.wallet.balance-=s.deposit;const now=Date.now();state.active={id:uid(),type:"focus",status:"running",deposit:s.deposit,remaining:s.deposit,durationMs:s.durationMin*60000,startedAt:now,endsAt:now+s.durationMin*60000,rate:s.rate,awayRule:s.awayRule,earlyRule:s.earlyRule,recoveryRule:s.recoveryRule,usedException:false,exceptionArmed:false,awayStartedAt:null,awayKind:null,awayLog:[],hadPenalty:false,penaltyTotal:0,lastTickAt:now,recoveredAtStart:state.wallet.totalRecovered};addHistory("집중 시작",money(s.deposit)+"원 예치");save();setView();startTicker();flash("보증금을 예치했습니다. 집중을 시작하세요.")}
+function startRecovery(){const s=formSettings();if(!validate(s))return;state.settings=s;if(lossOutstanding()<1){flash("복구할 손실액이 없습니다.");return}const now=Date.now();state.active={id:uid(),type:"recovery",status:"running",deposit:0,remaining:0,durationMs:s.durationMin*60000,startedAt:now,endsAt:now+s.durationMin*60000,rate:s.rate,recoveryRule:s.recoveryRule,awayStartedAt:null,awayLog:[],lastTickAt:now,recoveredAtStart:state.wallet.totalRecovered};addHistory("복구 집중 시작",s.durationMin+"분");save();setView();startTicker();flash("복구 집중을 시작했습니다.")}
+function calcAwayLoss(x,ms,isException){const count=isException?Math.max(0,ms-EXCEPTION_MS):ms;if(count<=0)return 0;if(x.awayRule==="whole")return x.rate*count/60000;if(x.awayRule==="overage")return x.rate*Math.max(0,count-GRACE_MS)/60000;return 0}
+function processAway(x,now){if(!x.awayStartedAt)return;const duration=Math.max(0,now-x.awayStartedAt),isEx=x.awayKind==="exception",candidate=calcAwayLoss(x,duration,isEx),loss=Math.min(x.remaining,Math.round(candidate));x.awayLog.push({leftAt:x.awayStartedAt,returnedAt:now,durationMs:duration,kind:isEx?"exception":"normal",candidateLoss:loss});x.awayStartedAt=null;x.awayKind=null;x.exceptionArmed=false;if(duration>0)addHistory(isEx?"예외권 이탈 기록":"화면 이탈 기록",Math.round(duration/1000)+"초");if(loss>0&&x.remaining>0){x.remaining-=loss;x.penaltyTotal+=loss;x.hadPenalty=true;state.wallet.losses.push({id:uid(),amount:loss,recovered:0,rate:x.rate,at:now});state.wallet.totalDeducted+=loss;addHistory("가상 보증금 차감",money(loss)+"원");if(x.remaining<=0){x.status="failed";x.failedAt=now}flash(money(loss)+"원이 가상 보증금에서 차감되었습니다.","warning")}else if(duration>0)flash(isEx&&duration<=EXCEPTION_MS?"예외권으로 차감 없이 복귀했습니다.":"유예시간 안에 복귀해 차감하지 않았습니다.");x.lastTickAt=now}
+function stopEarly(){const x=state.active;if(!x||x.type!=="focus"||x.status!=="running")return;const rem=Math.max(0,x.endsAt-Date.now()),mins=rem/60000,amount=x.earlyRule==="rate"?x.rate*mins:x.deposit*(rem/x.durationMs),loss=Math.min(x.remaining,Math.round(amount));if(loss>0){x.remaining-=loss;x.penaltyTotal+=loss;x.hadPenalty=true;state.wallet.losses.push({id:uid(),amount:loss,recovered:0,rate:x.rate,at:Date.now()});state.wallet.totalDeducted+=loss;addHistory("중도 종료 차감",money(loss)+"원")}x.status="failed";x.failedAt=Date.now();x.awayStartedAt=null;save();stopTicker();setView();flash("중도 종료로 "+money(loss)+"원이 차감되었습니다. 잔여 예치액 반환 여부를 확인하세요.","warning")}
+function refundRemainder(){const x=state.active;if(!x||x.status!=="failed"||x.type!=="focus"||x.remaining<=0)return;const amount=x.remaining;state.wallet.balance+=amount;state.wallet.totalReturned+=amount;x.remaining=0;x.refunded=amount;addHistory("잔여 예치액 반환",money(amount)+"원");closeSession("실패 · 잔여 예치액 반환");flash(money(amount)+"원을 가용 잔액으로 반환했습니다.")}
+function finish(){const x=state.active;if(!x||x.status!=="awaiting")return;if(x.type==="focus"){const amount=x.remaining;state.wallet.balance+=amount;state.wallet.totalReturned+=amount;x.remaining=0;x.refunded=amount;const title=x.hadPenalty?"집중 완료 · 중간 차감 있음":"집중 성공";addHistory(title,money(amount)+"원 반환");closeSession(title);flash("남은 예치액을 반환했습니다.")}else{addHistory("복구 집중 완료",money(state.wallet.totalRecovered-x.recoveredAtStart)+"원 복구");closeSession("복구 집중 완료");flash("복구 집중 기록을 저장했습니다.")}}
+function verifyUnconfirmed(outcome){const x=state.active;if(!x||x.status!=="unverified")return;if(outcome==="success"){if(x.type==="focus"){const amount=x.remaining;state.wallet.balance+=amount;state.wallet.totalReturned+=amount;x.remaining=0;x.refunded=amount;addHistory("미확인 세션 · 사용자 성공 확인",money(amount)+"원 반환")}else addHistory("미확인 복구 세션 · 사용자 확인",money(state.wallet.totalRecovered-x.recoveredAtStart)+"원 복구");closeSession("사용자 확인 완료");flash("사용자 확인 결과를 기록했습니다.");return}if(x.type==="focus"){const rem=Math.max(0,x.endsAt-Date.now()),amount=x.earlyRule==="rate"?x.rate*rem/60000:x.deposit*rem/x.durationMs,loss=Math.min(x.remaining,Math.round(amount));if(loss>0){x.remaining-=loss;x.penaltyTotal+=loss;x.hadPenalty=true;state.wallet.losses.push({id:uid(),amount:loss,recovered:0,rate:x.rate,at:Date.now()});state.wallet.totalDeducted+=loss}x.status="failed";x.failedAt=Date.now();addHistory("미확인 세션 · 사용자 실패 판정",money(loss)+"원 차감");save();stopTicker();setView();flash("실패로 판정했습니다. 잔여 예치액 반환 여부를 선택하세요.","warning")}else{closeSession("복구 미확인 · 복구 기록은 유지");flash("복구 세션을 종료했습니다. 이미 기록된 복구액은 유지됩니다.")}}
+function closeSession(title){const x=state.active;if(!x)return;state.history.unshift({id:x.id,at:Date.now(),title,value:x.type==="focus"?money(x.penaltyTotal||0)+"원 차감":money(state.wallet.totalRecovered-x.recoveredAtStart)+"원 복구"});state.history=state.history.slice(0,60);state.active=null;save();stopTicker();setView()}
+function recover(ms){const x=state.active;if(!x||x.type!=="recovery"||ms<=0)return;let minutes=ms/60000;if(x.recoveryRule==="saved"){for(const loss of state.wallet.losses){if(minutes<=0)break;const open=Math.max(0,loss.amount-loss.recovered);if(open<=0)continue;const rate=loss.rate/5;if(rate<=0)continue;const amount=Math.min(open,rate*minutes);loss.recovered+=amount;minutes-=amount/rate;state.wallet.totalRecovered+=amount}}else{let amount=x.rate/5*minutes;for(const loss of state.wallet.losses){if(amount<=0)break;const open=Math.max(0,loss.amount-loss.recovered),got=Math.min(open,amount);loss.recovered+=got;amount-=got;state.wallet.totalRecovered+=got}}}
+function tick(){const x=state.active;if(!x)return;const now=Date.now();if(x.status!=="running"){renderSession();return}if(document.visibilityState!=="visible"){x.lastTickAt=now;return}const from=x.lastTickAt||now,delta=Math.max(0,Math.min(2000,now-from));x.lastTickAt=now;if(x.type==="recovery")recover(delta);if(now>=x.endsAt){x.status="awaiting";x.awaitingAt=now;addHistory(x.type==="focus"?"집중 시간 종료 · 확인 대기":"복구 시간 종료 · 확인 대기");save();flash("설정한 시간이 끝났습니다. 완료 여부를 확인하세요.")}else if(now-lastPaint>900){renderSession();lastPaint=now;save()}renderLedger();renderSession()}
+function startTicker(){stopTicker();ticker=setInterval(tick,1000);tick()}
+function stopTicker(){if(ticker)clearInterval(ticker);ticker=null}
+function hidden(){if(!state.active||state.active.status!=="running")return;const x=state.active;x.awayStartedAt=Date.now();x.awayKind=x.type==="focus"&&x.exceptionArmed?"exception":"normal";if(x.awayKind==="exception"){x.usedException=true;x.exceptionArmed=false}x.lastTickAt=Date.now();save()}
+function visible(){if(!state.active)return;const x=state.active,now=Date.now();if(x.status==="running"&&x.awayStartedAt){processAway(x,now);if(x.status==="running"&&now>=x.endsAt)x.status="awaiting";save();setView();startTicker()}else{x.lastTickAt=now;save();renderSession()}}
+function exception(){const x=state.active;if(!x||x.type!=="focus"||x.usedException||x.status!=="running")return;x.exceptionArmed=!x.exceptionArmed;save();renderSession();flash(x.exceptionArmed?"다음 화면 이탈 1회에 3분 예외권을 적용합니다.":"예외권 준비를 취소했습니다.")}
+function checkInterrupted(){const x=state.active,gap=Date.now()-(state.lastSeenAt||Date.now());if(x&&x.status==="running"&&gap>GRACE_MS){x.status="unverified";x.unverifiedGapMs=gap;x.unverifiedAt=Date.now();x.awayStartedAt=null;x.awayKind=null;x.lastTickAt=Date.now();addHistory("세션 미확인",Math.round(gap/1000)+"초 기록 공백");save();flash("이전 세션의 종료 상태를 확인해야 합니다.","warning")}}
+function boot(){checkInterrupted();syncForm();setView();if(state.active?.status==="running")startTicker();$("#start-focus").addEventListener("click",startFocus);$("#recovery-start").addEventListener("click",startRecovery);$("#exception-button").addEventListener("click",exception);$("#stop-focus").addEventListener("click",stopEarly);$("#finish-focus").addEventListener("click",finish);$("#return-remainder").addEventListener("click",refundRemainder);$("#verify-success").addEventListener("click",()=>verifyUnconfirmed("success"));$("#verify-failure").addEventListener("click",()=>verifyUnconfirmed("failure"));$("#reset-settings").addEventListener("click",()=>{if(state.active)return;syncForm();flash("저장된 설정으로 되돌렸습니다.")});$("#save-settings").addEventListener("click",()=>{const s=formSettings();if(!validate(s))return;state.settings=s;save();syncForm();flash("설정을 저장했습니다.")});["deposit","duration","rate","away-rule","early-rule","recovery-rule"].forEach(id=>$("#"+id).addEventListener("change",()=>{const s=formSettings();if(validate(s)){state.settings=s;save();syncForm()}}));document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")hidden();else visible()});window.addEventListener("pagehide",()=>{if(state.active?.status==="running"&&!state.active.awayStartedAt){state.active.awayStartedAt=Date.now();state.active.awayKind="unknown"}save()});window.addEventListener("pageshow",()=>{checkInterrupted();if(state.active?.status==="running"&&document.visibilityState==="visible"){if(state.active.awayStartedAt&&state.active.awayKind==="unknown"){state.active.status="unverified";save();setView()}else startTicker()}})}
+boot();
+})();
