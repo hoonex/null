@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Caveman | 한국어 답변 모드</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M8 19 4 22v-5C-2 11 3 3 10 3h4c12 0 12 16 0 16Z"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+  </svg>
+  <main>
+    <header>
+      <div class="scene" aria-hidden="true"><div class="sun"></div><img src="landscape.svg" alt=""></div>
+      <h1>Caveman</h1>
+      <p>명령어 먼저, 필요한 설명은 한국어로.</p>
+    </header>
+    <nav aria-label="화면 이동">
+      <button aria-controls="home" aria-current="page">홈</button>
+      <button aria-controls="register">등록</button>
+      <button aria-controls="list">목록</button>
+    </nav>
+    <div class="screens">
+      <section id="home" class="active" aria-label="홈">
+        <h2><svg><use href="#chat"/></svg>코딩 채팅 <small>짧게</small></h2>
+        <div class="body" aria-live="polite">
+          <div class="bubble" id="mode">/caveman</div>
+          <h3>AI</h3>
+          <div class="answer">
+            <strong id="notice">짧은 답변 모드를 켰어요.</strong>
+            <p id="hint">종료하려면 stop caveman을 입력하세요.</p>
+          </div>
+          <div id="examples" role="group" aria-label="예시 질문"></div>
+        </div>
+        <form id="message">
+          <input aria-label="메시지 입력" placeholder="메시지 입력" required>
+          <button aria-label="메시지 보내기"><svg><use href="#send"/></svg></button>
+        </form>
+      </section>
+      <section id="register" aria-label="등록">
+        <h2><svg><use href="#chat"/></svg>질문 등록 <small>짧게</small></h2>
+        <div class="body" aria-live="polite">
+          <div class="bubble" id="question"></div>
+          <h3>AI</h3>
+          <div class="answer">
+            <div id="snippet">
+              <code></code>
+              <button id="copy" aria-label="명령어 복사"><svg viewBox="0 0 24 24"><rect x="8" y="3" width="13" height="13" rx="3"/><path d="M5 8H3v10a3 3 0 0 0 3 3h10v-2"/></svg></button>
+            </div>
+            <p id="info"></p>
+          </div>
+          <p class="note">목록에서 질문을 선택하면 답변을 볼 수 있어요.</p>
+        </div>
+        <form id="add">
+          <input aria-label="새 질문" placeholder="등록할 질문 입력" required>
+          <button aria-label="질문 등록"><svg><use href="#send"/></svg></button>
+        </form>
+      </section>
+      <section id="list" aria-label="목록">
+        <h2><svg><use href="#chat"/></svg>질문 목록 <small id="count"></small></h2>
+        <div class="body">
+          <div class="bubble" id="query">어떤 질문이 등록돼 있어?</div>
+          <h3>AI</h3>
+          <div class="answer" id="items" aria-live="polite"></div>
+        </div>
+        <form id="search">
+          <input type="search" aria-label="질문 검색" placeholder="질문 또는 명령어 검색">
+          <button aria-label="검색"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
+        </form>
+      </section>
+    </div>
+    <footer><svg viewBox="0 0 24 24"><path d="m12 2 9 3v6q0 7-9 11-9-4-9-11V5z"/></svg>Git 예시 5개에만 답변이 있어요. 새로고침하면 직접 등록한 질문은 사라져요.</footer>
+  </main>
+</body>
+</html>
