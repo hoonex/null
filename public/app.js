@@ -1,14 +1,14 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "focus-vault.v2";
-  const LEGACY_KEY = "focus-vault.v1";
+  const STORAGE_KEY = "focus-vault.v3";
+  const LEGACY_V2 = "focus-vault.v2";
   const GRACE_MS = 30_000;
   const EXCEPTION_MS = 180_000;
   const AVATAR_COLORS = ["#5B7CFA", "#2EC486", "#FF8A5B", "#FF6B8B", "#FFB03B", "#38BDF8"];
 
   const $ = (sel) => document.querySelector(sel);
-  const money = (n) =>
+  const numFmt = (n) =>
     new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(n || 0)));
 
   const timeText = (sec) => {
@@ -21,27 +21,37 @@
 
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
 
+  function comboMultiplier(streak) {
+    if (streak >= 3) return 2.0;
+    if (streak === 2) return 1.5;
+    if (streak === 1) return 1.2;
+    return 1.0;
+  }
+
   function blankState() {
+    const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     return {
-      version: 2,
+      version: 3,
       profile: {
         userId: uid(),
         nickname: "집중러" + Math.floor(10 + Math.random() * 89),
-        avatarColor: AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)],
+        avatarColor: color,
+        avatar: { color, shape: "circle", eyes: "dot", accessory: "blush" },
         customized: false,
       },
       room: { code: "", name: "" },
       settings: {
-        deposit: 5000,
+        deposit: 300,
         durationMin: 25,
-        rate: 500,
+        rate: 30,
         awayRule: "overage",
         earlyRule: "ratio",
         recoveryRule: "saved",
       },
       wallet: {
-        initialized: false,
-        balance: 0,
+        initialized: true,
+        balance: 1000,
+        streak: 0,
         losses: [],
         totalReturned: 0,
         totalDeducted: 0,
@@ -56,39 +66,39 @@
   function loadState() {
     const base = blankState();
     try {
-      const rawV2 = localStorage.getItem(STORAGE_KEY);
-      if (rawV2) {
-        const parsed = JSON.parse(rawV2);
+      const rawV3 = localStorage.getItem(STORAGE_KEY);
+      if (rawV3) {
+        const p = JSON.parse(rawV3);
         return {
           ...base,
-          ...parsed,
-          profile: { ...base.profile, ...(parsed.profile || {}) },
-          room: { ...base.room, ...(parsed.room || {}) },
-          settings: { ...base.settings, ...(parsed.settings || {}) },
-          wallet: { ...base.wallet, ...(parsed.wallet || {}) },
-          history: Array.isArray(parsed.history) ? parsed.history : [],
+          ...p,
+          profile: {
+            ...base.profile,
+            ...(p.profile || {}),
+            avatar: { ...base.profile.avatar, ...(p.profile?.avatar || {}) },
+          },
+          room: { ...base.room, ...(p.room || {}) },
+          settings: { ...base.settings, ...(p.settings || {}) },
+          wallet: { ...base.wallet, ...(p.wallet || {}) },
+          history: Array.isArray(p.history) ? p.history : [],
         };
       }
-      const rawV1 = localStorage.getItem(LEGACY_KEY);
-      if (rawV1) {
-        const v1 = JSON.parse(rawV1);
+      const rawV2 = localStorage.getItem(LEGACY_V2);
+      if (rawV2) {
+        const v2 = JSON.parse(rawV2);
+        const col = v2.profile?.avatarColor || base.profile.avatarColor;
         return {
           ...base,
-          settings: {
-            ...base.settings,
-            ...(v1.settings || {}),
-            awayRule: v1.settings?.awayRule || "overage",
-            earlyRule: v1.settings?.earlyRule || "ratio",
-            recoveryRule: v1.settings?.recoveryRule || "saved",
+          profile: {
+            ...base.profile,
+            ...(v2.profile || {}),
+            avatar: { ...base.profile.avatar, color: col },
           },
-          wallet: { ...base.wallet, ...(v1.wallet || {}) },
-          active: v1.active || null,
-          history: Array.isArray(v1.history) ? v1.history : [],
-          lastSeenAt: v1.lastSeenAt || Date.now(),
+          room: { ...base.room, ...(v2.room || {}) },
         };
       }
     } catch {
-      // ignore storage parse failure
+      // ignore
     }
     return base;
   }
@@ -97,6 +107,9 @@
   let ticker = null;
   let lastPaint = 0;
   let toastTimer = null;
+  let selectedSubject = "국어";
+  let myFaceState = { enabled: false, present: true, eyesClosed: false, sleepy: false, smile: 0, yaw: 0, pitch: 0 };
+  let lastFaceSentAt = 0;
 
   const rt = {
     ws: null,
@@ -108,6 +121,7 @@
     roomMeta: null,
     members: [],
     events: [],
+    faceMap: new Map(),
     lastNudgeAt: 0,
   };
 
@@ -129,7 +143,7 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       el.hidden = true;
-    }, 3200);
+    }, 3000);
   }
 
   function lossOutstanding() {
@@ -141,62 +155,111 @@
     state.history = state.history.slice(0, 60);
   }
 
-  function formSettings() {
-    return {
-      deposit: Number($("#deposit").value),
-      durationMin: Number($("#duration").value),
-      rate: Number($("#rate").value),
-      awayRule: $("#away-rule").value || "overage",
-      earlyRule: $("#early-rule").value || "ratio",
-      recoveryRule: $("#recovery-rule").value || "saved",
-    };
+  // ---- Navigation (Floating Bottom Dock) ----
+
+  function switchTab(tabName) {
+    document.querySelectorAll(".tab-panel").forEach((panel) => {
+      panel.hidden = panel.id !== `tab-${tabName}`;
+    });
+    document.querySelectorAll(".dock-btn").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.tab === tabName);
+    });
+    if (tabName === "character") renderStudio();
   }
 
-  function validateSettings(s) {
-    if (!Number.isSafeInteger(s.deposit) || s.deposit <= 0) {
-      flash("가상 보증금은 1원 이상 정수로 입력하세요.", "error");
-      $("#deposit").focus();
-      return false;
-    }
-    if (!Number.isSafeInteger(s.durationMin) || s.durationMin <= 0) {
-      flash("집중 시간은 1분 이상 정수로 입력하세요.", "error");
-      $("#duration").focus();
-      return false;
-    }
-    if (!Number.isSafeInteger(s.rate) || s.rate <= 0) {
-      flash("분당 차감률은 1원 이상 정수로 입력하세요.", "error");
-      $("#rate").focus();
-      return false;
-    }
-    return true;
-  }
-
-  function syncForm() {
-    const s = state.settings;
-    if (document.activeElement?.id !== "deposit") $("#deposit").value = s.deposit || "";
-    if (document.activeElement?.id !== "duration") $("#duration").value = s.durationMin || "";
-    if (document.activeElement?.id !== "rate") $("#rate").value = s.rate || "";
-    $("#away-rule").value = s.awayRule || "overage";
-    $("#early-rule").value = s.earlyRule || "ratio";
-    $("#recovery-rule").value = s.recoveryRule || "saved";
-    if (!state.active) {
-      $("#timer-value").textContent = timeText((s.durationMin || 25) * 60);
-    }
-  }
+  // ---- Profile & Dots Character Studio ----
 
   function renderProfile() {
     const p = state.profile;
-    const dot = $("#my-avatar-dot");
-    dot.style.background = p.avatarColor;
-    dot.textContent = (p.nickname || "나").slice(0, 1);
     $("#my-nickname-label").textContent = p.nickname || "집중러";
+    $("#top-points-label").textContent = `${numFmt(state.wallet.balance)}P`;
+    if (window.DotsAvatar) {
+      $("#my-avatar-mini").innerHTML = window.DotsAvatar.renderSvg(p.avatar, myFaceState, 26);
+    }
+  }
+
+  function renderStudio() {
+    const p = state.profile;
+    $("#studio-nickname-input").value = p.nickname;
+    $("#studio-nickname-preview").textContent = p.nickname;
+    if (window.DotsAvatar) {
+      $("#studio-avatar-preview").innerHTML = window.DotsAvatar.renderSvg(p.avatar, myFaceState, 102);
+    }
+    document.querySelectorAll("#studio-colors .swatch").forEach((el) => {
+      el.classList.toggle("is-selected", el.dataset.color === p.avatar.color);
+    });
+    document.querySelectorAll("#studio-shapes [data-shape]").forEach((el) => {
+      el.classList.toggle("is-active", el.dataset.shape === p.avatar.shape);
+    });
+    document.querySelectorAll("#studio-eyes [data-eyes]").forEach((el) => {
+      el.classList.toggle("is-active", el.dataset.eyes === p.avatar.eyes);
+    });
+    document.querySelectorAll("#studio-accessories [data-acc]").forEach((el) => {
+      el.classList.toggle("is-active", el.dataset.acc === p.avatar.accessory);
+    });
+  }
+
+  // ---- Open-Source Face Tracker Toggle ----
+
+  async function toggleFaceTracking() {
+    if (!window.FaceTracker) return;
+    if (window.FaceTracker.enabled) {
+      window.FaceTracker.stop();
+      updateFaceChrome("얼굴 연동 꺼짐");
+      wsSend({ type: "face", face: { enabled: false } });
+      return;
+    }
+
+    updateFaceChrome("연결 중...");
+    const ok = await window.FaceTracker.start(
+      (face) => {
+        myFaceState = face;
+        renderProfile();
+        if (!$("#tab-character").hidden) renderStudio();
+        renderPresenceBoard();
+        const now = Date.now();
+        if (rt.connected && now - lastFaceSentAt > 250) {
+          lastFaceSentAt = now;
+          wsSend({ type: "face", face });
+        }
+      },
+      (statusText) => updateFaceChrome(statusText)
+    );
+    if (!ok) {
+      flash("카메라 권한을 허용해야 얼굴 연동을 쓸 수 있어요.", "error");
+    }
+  }
+
+  function updateFaceChrome(statusText) {
+    const on = Boolean(window.FaceTracker?.enabled);
+    const btn = $("#face-toggle-btn");
+    btn.classList.toggle("is-on", on);
+    $("#face-toggle-label").textContent = on ? "얼굴 연동 ON" : "얼굴 연동 OFF";
+    $("#studio-face-status").textContent = statusText || (on ? "얼굴 연동 켜짐" : "얼굴 연동 꺼짐");
+    $("#studio-face-btn").textContent = on ? "얼굴 표정 테스트 끄기" : "얼굴 표정 테스트 켜기";
+  }
+
+  // ---- Ledger & Settings ----
+
+  function syncSettingsForm() {
+    const s = state.settings;
+    if (document.activeElement?.id !== "deposit") $("#deposit").value = s.deposit;
+    if (document.activeElement?.id !== "duration") $("#duration").value = s.durationMin;
+    if (document.activeElement?.id !== "rate") $("#rate").value = s.rate;
+    $("#away-rule").value = s.awayRule;
+    $("#early-rule").value = s.earlyRule;
+    $("#recovery-rule").value = s.recoveryRule;
+
+    document.querySelectorAll(".dur-chip").forEach((el) => {
+      el.classList.toggle("is-selected", Number(el.dataset.dur) === Number(s.durationMin));
+    });
   }
 
   function renderHistory() {
     const host = $("#history-list");
     host.replaceChildren();
     $("#history-count").textContent = String(state.history.length);
-    const items = state.history.slice(0, 12);
+    const items = state.history.slice(0, 20);
     if (!items.length) {
       const p = document.createElement("p");
       p.className = "empty-copy";
@@ -224,15 +287,22 @@
 
   function renderLedger() {
     const outLoss = lossOutstanding();
-    $("#balance-value").textContent = `${money(state.wallet.balance)}원`;
-    $("#loss-value").textContent = `${money(outLoss)}원`;
-    $("#returned-value").textContent = `${money(state.wallet.totalReturned)}원`;
-    $("#balance-caption").textContent = state.wallet.initialized ? "가용 잔액" : "가용 잔액";
-    $("#recovery-start").disabled = Boolean(state.active) || outLoss < 1;
+    $("#balance-value").textContent = `${numFmt(state.wallet.balance)}P`;
+    $("#loss-value").textContent = `${numFmt(outLoss)}P`;
+    $("#returned-value").textContent = `${numFmt(state.wallet.totalReturned)}P`;
+    $("#top-points-label").textContent = `${numFmt(state.wallet.balance)}P`;
+
+    const mult = comboMultiplier(state.wallet.streak);
+    const comboEl = $("#combo-badge");
+    comboEl.textContent = `연속 ${state.wallet.streak}회 · 보너스 x${mult.toFixed(1)}`;
+    comboEl.classList.toggle("is-hot", state.wallet.streak >= 2);
+
+    $("#recovery-start").hidden = Boolean(state.active) || outLoss < 1;
     $("#start-focus").disabled = Boolean(state.active);
-    $("#refill-balance-btn").hidden = !state.wallet.initialized || state.wallet.balance > 0 || Boolean(state.active);
     renderHistory();
   }
+
+  // ---- Focus Timer & Bonus Mechanics ----
 
   function timerLeft(at = Date.now()) {
     return state.active ? Math.max(0, (state.active.endsAt - at) / 1000) : (state.settings.durationMin || 25) * 60;
@@ -249,11 +319,12 @@
 
   function sessionMessage(x) {
     if (x.status === "unverified") return "종료 기록이 끊겨 확인이 필요합니다.";
-    if (x.status === "awaiting") return x.type === "recovery" ? "복구 완료! 확정 버튼을 눌러주세요." : "목표 달성! 완료를 확정해 반환받으세요.";
-    if (x.status === "failed") return "중도 종료되었습니다. 남은 예치액을 반환받을 수 있어요.";
-    if (x.type === "recovery") return `화면 유지 중 · 분당 +${money(x.rate / 5)}원 복구`;
+    if (x.status === "awaiting") return x.type === "recovery" ? "복구 완료! 인증하고 마무리하세요." : "목표 달성! 1줄 인증하고 보너스 포인트를 받으세요.";
+    if (x.status === "failed") return "중도 종료되었습니다. 남은 포인트를 돌려받으세요.";
+    if (x.type === "recovery") return `화면 유지 중 · 분당 +${numFmt(x.rate / 5)}P 복구`;
     if (x.exceptionArmed) return "예외권 켜짐 · 다음 이탈 1회 최대 3분 허용";
-    return x.hadPenalty ? "중간 차감이 있었습니다. 끝까지 완주해 보세요." : "화면 이탈 시 30초 유예 후 차감됩니다.";
+    const mult = comboMultiplier(state.wallet.streak);
+    return `완주 보상 +${numFmt(Math.round((x.durationMs / 60_000) * 10 * mult))}P (x${mult.toFixed(1)})`;
   }
 
   function renderSession() {
@@ -264,7 +335,8 @@
       dial.style.setProperty("--progress", "0%");
       $("#timer-value").textContent = timeText((state.settings.durationMin || 25) * 60);
       $("#session-status").textContent = "휴식";
-      $("#timer-caption").textContent = `${money(state.settings.deposit || 5000)}원 예치 예정`;
+      const bonusEst = Math.round((state.settings.durationMin || 25) * 10 * comboMultiplier(state.wallet.streak));
+      $("#timer-caption").textContent = `완주 시 +${numFmt(bonusEst)}P 보너스`;
       return;
     }
 
@@ -279,8 +351,7 @@
     else dial.dataset.tone = "focus";
 
     $("#timer-value").textContent = timeText(timerLeft(now));
-    $("#timer-caption").textContent =
-      x.type === "recovery" ? "손실 복구 중" : `예치 ${money(x.remaining)}원`;
+    $("#timer-caption").textContent = x.type === "recovery" ? "손실 포인트 복구 중" : `걸린 포인트 ${numFmt(x.remaining)}P`;
 
     $("#session-status").textContent =
       x.status === "running"
@@ -290,22 +361,14 @@
             ? "예외권"
             : "집중 중"
         : x.status === "awaiting"
-          ? "완료 확인"
+          ? "완료!"
           : x.status === "unverified"
             ? "미확인"
-            : "중도 종료";
-
-    $("#mode-label-live").textContent =
-      x.type === "recovery" ? "복구 중" : x.status === "unverified" ? "미확인" : "진행 중";
-    $("#session-heading").textContent = x.type === "recovery" ? "손실 복구" : "집중 중";
-    $("#session-deposit").textContent = x.type === "recovery" ? "복구 모드" : `${money(x.remaining)}원`;
-    $("#session-loss").textContent = `${money(lossOutstanding())}원`;
-    $("#session-rate-info").textContent =
-      x.type === "recovery" ? `+${money(x.rate / 5)}원/분` : `-${money(x.rate)}원/분`;
+            : "종료";
 
     const exBtn = $("#exception-button");
-    exBtn.hidden = x.type !== "focus";
-    exBtn.disabled = x.type !== "focus" || x.usedException || x.status !== "running";
+    exBtn.hidden = x.type !== "focus" || x.status !== "running";
+    exBtn.disabled = x.usedException;
     exBtn.textContent = x.usedException ? "예외권 사용됨" : x.exceptionArmed ? "예외권 켜짐" : "긴급 예외권 (3분)";
 
     $("#stop-focus").hidden = x.type !== "focus" || x.status !== "running";
@@ -313,35 +376,25 @@
     $("#finish-focus").hidden = x.status !== "awaiting";
     $("#return-remainder").hidden = x.status !== "failed" || x.type !== "focus" || x.remaining <= 0;
     $("#confirm-unverified").hidden = x.status !== "unverified";
-
-    const msgEl = $("#session-message");
-    msgEl.textContent = sessionMessage(x);
-    msgEl.dataset.tone = x.status === "unverified" ? "warning" : x.status === "failed" ? "danger" : "";
+    $("#session-message").textContent = sessionMessage(x);
   }
 
-  // ---- Core Focus Logic ----
-
   function startFocus() {
-    const s = formSettings();
-    if (!validateSettings(s)) return;
-    state.settings = s;
-    if (!state.wallet.initialized) {
-      state.wallet.initialized = true;
-      state.wallet.balance = s.deposit;
-    }
-    if (state.wallet.balance < s.deposit) {
-      save();
-      flash("가용 잔액이 부족합니다. 보증금을 낮추거나 복구하세요.", "error");
+    const s = state.settings;
+    const stake = Math.min(state.wallet.balance, s.deposit);
+    if (state.wallet.balance < 10) {
+      flash("포인트가 부족합니다. 설정에서 포인트를 충전하거나 복구하세요.", "error");
       return;
     }
-    state.wallet.balance -= s.deposit;
+    const actualStake = Math.max(10, stake);
+    state.wallet.balance -= actualStake;
     const now = Date.now();
     state.active = {
       id: uid(),
       type: "focus",
       status: "running",
-      deposit: s.deposit,
-      remaining: s.deposit,
+      deposit: actualStake,
+      remaining: actualStake,
       durationMs: s.durationMin * 60_000,
       startedAt: now,
       endsAt: now + s.durationMin * 60_000,
@@ -359,23 +412,21 @@
       lastTickAt: now,
       recoveredAtStart: state.wallet.totalRecovered,
     };
-    addHistory("집중 시작", `${money(s.deposit)}원 예치`);
+    addHistory("집중 시작", `${s.durationMin}분 · ${numFmt(actualStake)}P`);
     save();
     setView();
     startTicker();
     syncRoomNow();
-    sendRoomEvent("focus_start", `${state.profile.nickname} · ${money(s.deposit)}원 ${s.durationMin}분 시작`, s.deposit);
-    flash("집중 시작!", "success");
+    sendRoomEvent("focus_start", `${state.profile.nickname} · ${s.durationMin}분 집중 시작!`, actualStake);
+    flash("집중 시작! 완주하면 보너스 포인트를 받아요.", "success");
   }
 
   function startRecovery() {
-    const s = formSettings();
-    if (!validateSettings(s)) return;
-    state.settings = s;
     if (lossOutstanding() < 1) {
-      flash("복구할 손실이 없습니다.");
+      flash("복구할 손실 포인트가 없습니다.");
       return;
     }
+    const s = state.settings;
     const now = Date.now();
     state.active = {
       id: uid(),
@@ -398,8 +449,8 @@
     setView();
     startTicker();
     syncRoomNow();
-    sendRoomEvent("recovery_start", `${state.profile.nickname} · ${s.durationMin}분 복구 시작`);
-    flash("손실 복구 집중 시작!", "success");
+    sendRoomEvent("recovery_start", `${state.profile.nickname} · 복구 집중 시작`);
+    flash("손실 포인트 복구 시작!", "success");
   }
 
   function calcAwayLoss(x, ms, isException) {
@@ -424,17 +475,18 @@
       x.remaining -= loss;
       x.penaltyTotal += loss;
       x.hadPenalty = true;
+      state.wallet.streak = 0;
       state.wallet.losses.push({ id: uid(), amount: loss, recovered: 0, rate: x.rate, at: now });
       state.wallet.totalDeducted += loss;
-      addHistory("화면 이탈 차감", `-${money(loss)}원`);
+      addHistory("화면 이탈 차감", `-${numFmt(loss)}P`);
       if (x.remaining <= 0) {
         x.status = "failed";
         x.failedAt = now;
       }
-      sendRoomEvent("penalty", `${state.profile.nickname} · 이탈 차감 -${money(loss)}원`, loss);
-      flash(`${money(loss)}원이 차감되었습니다.`, "warning");
+      sendRoomEvent("penalty", `${state.profile.nickname} · 화면 이탈 -${numFmt(loss)}P`, loss);
+      flash(`${numFmt(loss)}P 차감 (연속 콤보 초기화)`, "warning");
     } else if (duration > 0) {
-      flash(isEx && duration <= EXCEPTION_MS ? "예외권으로 차감 없이 복귀" : "30초 유예 내 복귀");
+      flash(isEx && duration <= EXCEPTION_MS ? "예외권으로 안전 복귀" : "30초 유예 내 복귀");
     }
     x.lastTickAt = now;
   }
@@ -452,8 +504,9 @@
       x.hadPenalty = true;
       state.wallet.losses.push({ id: uid(), amount: loss, recovered: 0, rate: x.rate, at: Date.now() });
       state.wallet.totalDeducted += loss;
-      addHistory("중도 종료", `-${money(loss)}원`);
+      addHistory("중도 종료", `-${numFmt(loss)}P`);
     }
+    state.wallet.streak = 0;
     x.status = "failed";
     x.failedAt = Date.now();
     x.awayStartedAt = null;
@@ -461,18 +514,18 @@
     stopTicker();
     setView();
     syncRoomNow();
-    sendRoomEvent("focus_fail", `${state.profile.nickname} · 중도 종료 (-${money(loss)}원)`, loss);
-    flash(`중도 종료로 ${money(loss)}원 차감`, "warning");
+    sendRoomEvent("focus_fail", `${state.profile.nickname} · 중도 종료 (-${numFmt(loss)}P)`, loss);
+    flash(`중도 종료로 ${numFmt(loss)}P 차감`, "warning");
   }
 
   function stopRecovery() {
     const x = state.active;
     if (!x || x.type !== "recovery" || x.status !== "running") return;
     const gained = Math.round(state.wallet.totalRecovered - x.recoveredAtStart);
-    addHistory("복구 집중 종료", `+${money(gained)}원 복구`);
-    sendRoomEvent("recovery_complete", `${state.profile.nickname} · ${money(gained)}원 복구 완료`, gained);
-    closeSession("복구 집중 종료");
-    flash(gained > 0 ? `${money(gained)}원 복구 후 돌아왔습니다!` : "복구 세션을 종료했습니다.", "success");
+    addHistory("복구 종료", `+${numFmt(gained)}P`);
+    sendRoomEvent("recovery_complete", `${state.profile.nickname} · ${numFmt(gained)}P 복구`, gained);
+    closeSession();
+    flash(gained > 0 ? `${numFmt(gained)}P 복구 완료!` : "복구를 종료했습니다.", "success");
   }
 
   function refundRemainder() {
@@ -482,21 +535,21 @@
     state.wallet.balance += amount;
     state.wallet.totalReturned += amount;
     x.remaining = 0;
-    x.refunded = amount;
-    addHistory("잔여 반환", `+${money(amount)}원`);
-    closeSession("잔여 예치액 반환");
-    flash(`${money(amount)}원 반환 완료`);
+    addHistory("잔여 반환", `+${numFmt(amount)}P`);
+    closeSession();
+    flash(`${numFmt(amount)}P 돌려받았습니다.`);
   }
-
-  let selectedSubject = "국어";
 
   function openCompleteModal() {
     const x = state.active;
     if (!x || x.status !== "awaiting") return;
     const isFocus = x.type === "focus";
-    const reward = isFocus ? x.remaining : Math.round(state.wallet.totalRecovered - x.recoveredAtStart);
+    const mins = Math.max(1, Math.round(x.durationMs / 60_000));
+    const mult = comboMultiplier(state.wallet.streak);
+    const bonus = isFocus ? Math.round(mins * 10 * mult) : 0;
+    const reward = isFocus ? x.remaining + bonus : Math.round(state.wallet.totalRecovered - x.recoveredAtStart);
     $("#complete-modal-title").textContent = isFocus ? "집중 완료! 뭐 공부했어?" : "복구 완료! 뭐 공부했어?";
-    $("#complete-reward-chip").textContent = `+${money(reward)}원`;
+    $("#complete-reward-chip").textContent = isFocus ? `+${numFmt(bonus)}P 보너스` : `+${numFmt(reward)}P`;
     $("#study-note-input").value = "";
     $("#complete-modal").hidden = false;
     $("#study-note-input").focus();
@@ -511,32 +564,29 @@
     const subject = withCheckIn ? selectedSubject : "";
 
     if (x.type === "focus") {
-      const amount = x.remaining;
-      state.wallet.balance += amount;
-      state.wallet.totalReturned += amount;
+      const mult = comboMultiplier(state.wallet.streak);
+      const bonus = Math.round(mins * 10 * mult);
+      const totalBack = x.remaining + bonus;
+      state.wallet.balance += totalBack;
+      state.wallet.totalReturned += totalBack;
+      if (!x.hadPenalty) state.wallet.streak += 1;
       x.remaining = 0;
-      x.refunded = amount;
-      const baseTitle = x.hadPenalty ? "집중 완주" : "집중 성공";
-      const logTitle = note ? `${note} (${mins}분)` : `${baseTitle} (${mins}분)`;
-      addHistory(logTitle, `+${money(amount)}원`, subject);
+
+      const logTitle = note ? `${note} (${mins}분)` : `집중 완주 (${mins}분)`;
+      addHistory(logTitle, `+${numFmt(bonus)}P`, subject);
       const feedText = note
-        ? `[${subject}] ${state.profile.nickname}: "${note}" (${mins}분 완주!)`
-        : subject
-          ? `[${subject}] ${state.profile.nickname} · ${mins}분 집중 완주!`
-          : `${state.profile.nickname} · ${mins}분 집중 완주 (+${money(amount)}원)`;
-      sendRoomEvent("focus_complete", feedText, amount);
-      closeSession(logTitle);
-      flash(note ? `[${subject}] 인증 완료! ${money(amount)}원 반환` : `${money(amount)}원이 반환되었습니다!`, "success");
+        ? `[${subject}] ${state.profile.nickname}: "${note}" (+${numFmt(bonus)}P)`
+        : `${state.profile.nickname} · ${mins}분 완주 (+${numFmt(bonus)}P, 연속 ${state.wallet.streak}회!)`;
+      sendRoomEvent("focus_complete", feedText, bonus);
+      closeSession();
+      flash(`완주 보너스 +${numFmt(bonus)}P 획득! (연속 ${state.wallet.streak}회)`, "success");
     } else {
       const gained = Math.round(state.wallet.totalRecovered - x.recoveredAtStart);
       const logTitle = note ? `${note} (${mins}분 복구)` : `복구 완료 (${mins}분)`;
-      addHistory(logTitle, `+${money(gained)}원`, subject);
-      const feedText = note
-        ? `[${subject}] ${state.profile.nickname}: "${note}" (${money(gained)}원 복구!)`
-        : `${state.profile.nickname} · ${money(gained)}원 복구 완료`;
-      sendRoomEvent("recovery_complete", feedText, gained);
-      closeSession(logTitle);
-      flash(`${money(gained)}원 복구 완료!`, "success");
+      addHistory(logTitle, `+${numFmt(gained)}P`, subject);
+      sendRoomEvent("recovery_complete", `${state.profile.nickname} · ${numFmt(gained)}P 복구 완료`, gained);
+      closeSession();
+      flash(`${numFmt(gained)}P 복구 완료!`, "success");
     }
   }
 
@@ -545,17 +595,11 @@
     if (!x || x.status !== "unverified") return;
     if (outcome === "success") {
       if (x.type === "focus") {
-        const amount = x.remaining;
-        state.wallet.balance += amount;
-        state.wallet.totalReturned += amount;
-        x.remaining = 0;
-        x.refunded = amount;
-        addHistory("완료 확인", `+${money(amount)}원`);
-      } else {
-        const gained = Math.round(state.wallet.totalRecovered - x.recoveredAtStart);
-        addHistory("복구 확인", `+${money(gained)}원`);
+        state.wallet.balance += x.remaining;
+        state.wallet.totalReturned += x.remaining;
+        addHistory("완료 확인", `+${numFmt(x.remaining)}P`);
       }
-      closeSession("확인 완료");
+      closeSession();
       flash("확인 완료", "success");
       return;
     }
@@ -565,27 +609,21 @@
       const loss = Math.min(x.remaining, Math.round(amount));
       if (loss > 0) {
         x.remaining -= loss;
-        x.penaltyTotal += loss;
-        x.hadPenalty = true;
         state.wallet.losses.push({ id: uid(), amount: loss, recovered: 0, rate: x.rate, at: Date.now() });
         state.wallet.totalDeducted += loss;
       }
+      state.wallet.streak = 0;
       x.status = "failed";
-      x.failedAt = Date.now();
-      addHistory("실패 판정", `-${money(loss)}원`);
       save();
       stopTicker();
       setView();
       syncRoomNow();
-      flash("실패로 판정했습니다.", "warning");
     } else {
-      closeSession("복구 종료");
+      closeSession();
     }
   }
 
-  function closeSession(title) {
-    const x = state.active;
-    if (!x) return;
+  function closeSession() {
     state.active = null;
     save();
     stopTicker();
@@ -639,7 +677,7 @@
           x.awaitingAt = now;
           save();
           syncRoomNow();
-          flash("목표 시간이 끝났습니다!", "success");
+          flash("목표 시간 달성! 완료 인증을 눌러주세요.", "success");
         } else if (now - lastPaint > 900) {
           lastPaint = now;
           save();
@@ -718,8 +756,6 @@
     if (!x || x.status !== "running") return;
     if (gap > GRACE_MS || x.awayKind === "unknown") {
       x.status = "unverified";
-      x.unverifiedGapMs = gap;
-      x.unverifiedAt = now;
       x.awayStartedAt = null;
       x.awayKind = null;
       x.lastTickAt = now;
@@ -733,7 +769,7 @@
     }
   }
 
-  // ---- Top Live Presence Board (집중 중 vs 휴식) ----
+  // ---- Top Live Presence Board (Dots Characters + Scores + Face Expressions) ----
 
   function buildMySyncPayload() {
     const x = state.active;
@@ -750,12 +786,16 @@
     return {
       userId: state.profile.userId,
       nickname: state.profile.nickname,
-      avatarColor: state.profile.avatarColor,
+      avatarColor: state.profile.avatar.color,
+      avatar: state.profile.avatar,
+      face: myFaceState,
       status,
       sessionType: x ? x.type : "idle",
       deposit: x ? x.deposit : 0,
       remaining: x ? x.remaining : 0,
       loss: Math.round(lossOutstanding()),
+      points: Math.round(state.wallet.balance),
+      streak: state.wallet.streak,
       startedAt: x ? x.startedAt : 0,
       endsAt: x ? x.endsAt : 0,
       durationMs: x ? x.durationMs : 0,
@@ -768,48 +808,64 @@
 
   function makeCapsule(m, nowServer) {
     const isMe = m.userId === state.profile.userId;
+    const face = isMe ? myFaceState : rt.faceMap.get(m.userId) || m.face || null;
+    const sleepy = Boolean(face?.enabled && face?.sleepy);
+    const absent = Boolean(face?.enabled && face?.present === false);
+
     const cap = document.createElement("div");
     cap.className = "presence-capsule";
     if (m.status === "away") cap.classList.add("is-away");
     if (m.status === "recovery") cap.classList.add("is-recovery");
+    if (sleepy) cap.classList.add("is-sleepy");
     if (!m.online) cap.classList.add("is-offline");
 
-    const av = document.createElement("span");
-    av.className = "cap-avatar";
-    av.style.background = m.avatarColor || "#5B7CFA";
-    av.textContent = (m.nickname || "나").slice(0, 1);
+    const avWrap = document.createElement("span");
+    avWrap.className = "cap-dots";
+    const avObj = m.avatar && Object.keys(m.avatar).length ? m.avatar : { color: m.avatarColor || "#5B7CFA" };
+    if (window.DotsAvatar) {
+      avWrap.innerHTML = window.DotsAvatar.renderSvg(avObj, face, 34);
+    }
 
     const info = document.createElement("div");
     info.className = "cap-info";
-    const name = document.createElement("span");
-    name.className = "cap-name";
-    name.textContent = isMe ? `${m.nickname} (나)` : m.nickname;
+    const nameRow = document.createElement("span");
+    nameRow.className = "cap-name";
+    nameRow.textContent = isMe ? `${m.nickname} (나)` : m.nickname;
+
+    const ptsTag = document.createElement("span");
+    ptsTag.className = "cap-pts";
+    ptsTag.textContent = `${numFmt(m.points ?? 1000)}P`;
+    nameRow.append(ptsTag);
 
     const meta = document.createElement("span");
     meta.className = "cap-meta";
     const isActiveStatus = m.status === "focus" || m.status === "recovery" || m.status === "away" || m.status === "exception";
-    if (isActiveStatus && m.endsAt > 0) {
+    if (sleepy) {
+      meta.textContent = "졸음 감지 zZ";
+    } else if (absent) {
+      meta.textContent = "자리 비움";
+    } else if (isActiveStatus && m.endsAt > 0) {
       const left = timeText(Math.max(0, (m.endsAt - nowServer) / 1000));
       if (m.status === "away") meta.textContent = `이탈! · ${left}`;
       else if (m.status === "exception") meta.textContent = `예외권 · ${left}`;
       else if (m.status === "recovery") meta.textContent = `복구 · ${left}`;
-      else meta.textContent = `${left} · ${money(m.remaining)}원`;
+      else meta.textContent = `${left}${m.streak > 0 ? ` · x${comboMultiplier(m.streak).toFixed(1)}` : ""}`;
     } else if (!m.online) {
       meta.textContent = "오프라인";
     } else {
-      meta.textContent = m.status === "awaiting" ? "완주 대기" : "휴식 중";
+      meta.textContent = m.status === "awaiting" ? "완주 대기" : "휴식";
     }
 
-    info.append(name, meta);
-    cap.append(av, info);
+    info.append(nameRow, meta);
+    cap.append(avWrap, info);
 
     if (!isMe && m.online && rt.connected) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "cap-nudge";
-      btn.textContent = m.status === "away" ? "돌아와!" : "응원";
+      btn.textContent = m.status === "away" || sleepy ? "깨우기" : "응원";
       btn.addEventListener("click", () =>
-        sendNudge(m.userId, m.nickname, m.status === "away" ? "얼른 돌아와!" : "화이팅!")
+        sendNudge(m.userId, m.nickname, sleepy ? "눈 떠! 졸지 마!" : m.status === "away" ? "얼른 돌아와!" : "화이팅!")
       );
       cap.append(btn);
     }
@@ -842,7 +898,7 @@
     if (!focusing.length) {
       const empty = document.createElement("span");
       empty.className = "zone-empty";
-      empty.textContent = "집중을 시작하면 여기로 이동해요";
+      empty.textContent = "아직 없음";
       focusHost.append(empty);
     } else {
       for (const m of focusing) focusHost.append(makeCapsule(m, nowServer));
@@ -880,37 +936,17 @@
     const now = Date.now();
     if (now - rt.lastNudgeAt < 1500) return;
     rt.lastNudgeAt = now;
-    wsSend({
-      type: "nudge",
-      targetUserId,
-      targetName,
-      fromName: state.profile.nickname,
-      label,
-      icon: "cheer",
-    });
+    wsSend({ type: "nudge", targetUserId, targetName, fromName: state.profile.nickname, label, icon: "cheer" });
   }
 
   function updateRoomChrome() {
     const inRoom = Boolean(state.room.code);
-    const actionBtn = $("#room-action-btn");
-    actionBtn.classList.toggle("is-online", rt.connected);
-
-    $("#copy-invite-btn").hidden = !inRoom;
-    $("#active-room-code").hidden = !inRoom;
-    $("#ws-latency-text").hidden = !inRoom || !rt.connected;
-    $("#quick-cheer-btn").hidden = !inRoom;
-    $("#leave-room-btn").hidden = !inRoom;
     $("#open-room-modal-btn").hidden = inRoom;
+    $("#room-toolbar").hidden = !inRoom;
 
-    if (!inRoom) {
-      $("#top-room-text").textContent = "친구 방 참여";
-      $("#active-room-name").textContent = "내 집중 보드";
-    } else {
-      const ms = rt.latencyMs != null ? `${rt.latencyMs}ms` : "연결됨";
-      $("#top-room-text").textContent = rt.connected ? `방 ${state.room.code}` : `재연결 중`;
-      $("#active-room-name").textContent = rt.roomMeta?.name || state.room.name || `${state.room.code} 방`;
+    if (inRoom) {
       $("#active-room-code").textContent = state.room.code;
-      $("#ws-latency-text").textContent = ms;
+      $("#ws-latency-text").textContent = rt.connected && rt.latencyMs != null ? `${rt.latencyMs}ms` : "";
     }
   }
 
@@ -921,11 +957,11 @@
     if (!rt.events.length) {
       const p = document.createElement("p");
       p.className = "empty-copy";
-      p.textContent = state.room.code ? "아직 방 활동이 없습니다." : "방에 참여하면 친구들의 기록이 표시됩니다.";
+      p.textContent = state.room.code ? "아직 방 활동이 없습니다." : "방에 참여하면 친구들의 활동이 실시간으로 쌓입니다.";
       host.append(p);
       return;
     }
-    for (const ev of rt.events.slice(0, 15)) {
+    for (const ev of rt.events.slice(0, 20)) {
       const row = document.createElement("div");
       row.className = "log-row";
       const text = document.createElement("strong");
@@ -944,9 +980,7 @@
     rt.pingTimer = null;
     if (rt.ws) {
       try {
-        if (clearStored && rt.ws.readyState === WebSocket.OPEN) {
-          rt.ws.send(JSON.stringify({ type: "leave" }));
-        }
+        if (clearStored && rt.ws.readyState === WebSocket.OPEN) rt.ws.send(JSON.stringify({ type: "leave" }));
         rt.ws.close(1000, "Client disconnect");
       } catch {
         // ignore
@@ -960,6 +994,7 @@
       rt.roomMeta = null;
       rt.members = [];
       rt.events = [];
+      rt.faceMap.clear();
       const cleanUrl = new URL(location.href);
       cleanUrl.searchParams.delete("room");
       history.replaceState({}, "", cleanUrl.toString());
@@ -977,7 +1012,6 @@
       flash("올바른 방 코드를 입력하세요.", "error");
       return;
     }
-
     disconnectRoom(false);
     state.room.code = cleanCode;
     if (roomName) state.room.name = roomName;
@@ -992,7 +1026,7 @@
     const params = new URLSearchParams({
       userId: state.profile.userId,
       nickname: state.profile.nickname,
-      color: state.profile.avatarColor,
+      color: state.profile.avatar.color,
     });
     if (roomName) params.set("roomName", roomName);
 
@@ -1021,6 +1055,11 @@
         rt.latencyMs = rtt;
         if (typeof msg.serverNow === "number") rt.clockOffsetMs = msg.serverNow - (Date.now() - rtt / 2);
         updateRoomChrome();
+        return;
+      }
+      if (msg.type === "face" && msg.userId && msg.face) {
+        rt.faceMap.set(msg.userId, msg.face);
+        renderPresenceBoard();
         return;
       }
       if (msg.type === "snapshot") {
@@ -1093,9 +1132,13 @@
     }
   }
 
+  function currentShareUrl() {
+    return `${location.origin}/?room=${encodeURIComponent(state.room.code)}`;
+  }
+
   async function copyInviteLink() {
     if (!state.room.code) return;
-    const shareUrl = `${location.origin}/?room=${encodeURIComponent(state.room.code)}`;
+    const shareUrl = currentShareUrl();
     try {
       await navigator.clipboard.writeText(shareUrl);
       flash(`초대 링크 복사됨 (${state.room.code})`, "success");
@@ -1104,63 +1147,53 @@
     }
   }
 
-  // ---- Modals ----
-
-  let selectedColor = state.profile.avatarColor;
-  let pendingRoomAction = null;
-
-  function openProfileModal(entryOptions = null) {
-    pendingRoomAction = entryOptions;
-    const isEntry = Boolean(entryOptions);
-    $("#profile-modal-title").textContent = isEntry ? "입장 닉네임 설정" : "프로필 설정";
-    const badge = $("#profile-modal-room-badge");
-    if (isEntry && entryOptions.code) {
-      badge.textContent = entryOptions.code;
-      badge.hidden = false;
-    } else {
-      badge.hidden = true;
+  function openQrModal() {
+    if (!state.room.code) return;
+    const url = currentShareUrl();
+    $("#qr-modal-title").textContent = `방 [${state.room.code}] QR 초대`;
+    $("#qr-url-text").textContent = url;
+    const host = $("#qr-canvas-host");
+    host.replaceChildren();
+    if (typeof window.qrcode === "function") {
+      const qr = window.qrcode(0, "M");
+      qr.addData(url);
+      qr.make();
+      host.innerHTML = qr.createSvgTag({ scalable: true, margin: 2 });
     }
-    $("#profile-save").textContent = isEntry ? "입장하기" : "저장";
-    $("#profile-cancel").textContent = isEntry ? "취소" : "닫기";
-
-    $("#profile-nickname-input").value = state.profile.nickname;
-    selectedColor = state.profile.avatarColor;
-    document.querySelectorAll("#color-swatches .swatch").forEach((btn) => {
-      btn.classList.toggle("is-selected", btn.dataset.color === selectedColor);
-    });
-    $("#profile-modal").hidden = false;
-    $("#profile-nickname-input").focus();
-    $("#profile-nickname-input").select();
+    $("#qr-modal").hidden = false;
   }
 
-  function closeProfileModal() {
-    pendingRoomAction = null;
-    $("#profile-modal").hidden = true;
+  function downloadQrPng() {
+    if (!state.room.code || typeof window.qrcode !== "function") return;
+    const qr = window.qrcode(0, "M");
+    qr.addData(currentShareUrl());
+    qr.make();
+    const count = qr.getModuleCount();
+    const scale = 12;
+    const margin = 4 * scale;
+    const size = count * scale + margin * 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#1a2234";
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (qr.isDark(r, c)) ctx.fillRect(margin + c * scale, margin + r * scale, scale, scale);
+      }
+    }
+    const a = document.createElement("a");
+    a.href = canvas.toDataURL("image/png");
+    a.download = `focus-room-${state.room.code}.png`;
+    a.click();
+    flash("QR 이미지 저장됨!", "success");
   }
 
-  function saveProfile() {
-    const nick = $("#profile-nickname-input").value.trim().slice(0, 16);
-    if (!nick) {
-      flash("닉네임을 입력하세요.", "error");
-      return;
-    }
-    state.profile.nickname = nick;
-    state.profile.avatarColor = selectedColor;
-    state.profile.customized = true;
-    save();
-    renderProfile();
-    renderPresenceBoard();
-    const action = pendingRoomAction;
-    closeProfileModal();
+  // ---- Room Entry Nickname Modal ----
 
-    if (action) {
-      if (action.kind === "create") createNewRoom();
-      else if (action.kind === "join") connectRoom(action.code, action.roomName || "");
-      return;
-    }
-    syncRoomNow();
-    flash("프로필 저장됨", "success");
-  }
+  let pendingEntry = null;
 
   function requestJoinRoom(rawCode, roomName = "") {
     const cleanCode = (rawCode || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
@@ -1170,44 +1203,146 @@
     }
     $("#room-modal").hidden = true;
     if (!state.profile.customized || state.room.code !== cleanCode) {
-      openProfileModal({ kind: "join", code: cleanCode, roomName });
+      pendingEntry = { kind: "join", code: cleanCode, roomName };
+      $("#entry-room-badge").textContent = cleanCode;
+      $("#entry-room-badge").hidden = false;
+      $("#entry-nickname-input").value = state.profile.nickname;
+      $("#entry-modal").hidden = false;
+      $("#entry-nickname-input").focus();
+      $("#entry-nickname-input").select();
     } else {
       connectRoom(cleanCode, roomName);
     }
   }
 
-  function openRoomModal() {
-    $("#room-modal").hidden = false;
-    $("#join-room-code").focus();
+  function confirmEntry() {
+    const nick = $("#entry-nickname-input").value.trim().slice(0, 16);
+    if (!nick) {
+      flash("닉네임을 입력하세요.", "error");
+      return;
+    }
+    state.profile.nickname = nick;
+    state.profile.customized = true;
+    save();
+    renderProfile();
+    const act = pendingEntry;
+    pendingEntry = null;
+    $("#entry-modal").hidden = true;
+    if (act?.kind === "create") createNewRoom();
+    else if (act?.kind === "join") connectRoom(act.code, act.roomName || "");
   }
 
   function boot() {
     checkInterrupted();
     renderProfile();
-    syncForm();
+    syncSettingsForm();
     setView();
     if (state.active?.status === "running") startTicker();
 
-    document.querySelectorAll("[data-preset]").forEach((btn) => {
+    // Bottom Dock Tabs
+    document.querySelectorAll(".dock-btn").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+    $("#profile-btn").addEventListener("click", () => switchTab("character"));
+
+    // Duration Quick Chips
+    document.querySelectorAll(".dur-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (state.active) return;
-        const [dep, dur, rate] = btn.dataset.preset.split(",").map(Number);
-        $("#deposit").value = dep;
-        $("#duration").value = dur;
-        $("#rate").value = rate;
-        state.settings = { ...state.settings, deposit: dep, durationMin: dur, rate };
+        const mins = Number(btn.dataset.dur);
+        state.settings.durationMin = mins;
         save();
-        syncForm();
+        syncSettingsForm();
         renderSession();
       });
     });
 
+    // Focus Controls
     $("#start-focus").addEventListener("click", startFocus);
     $("#recovery-start").addEventListener("click", startRecovery);
     $("#exception-button").addEventListener("click", toggleException);
     $("#stop-focus").addEventListener("click", stopEarly);
     $("#stop-recovery").addEventListener("click", stopRecovery);
     $("#finish-focus").addEventListener("click", openCompleteModal);
+    $("#return-remainder").addEventListener("click", refundRemainder);
+    $("#verify-success").addEventListener("click", () => verifyUnconfirmed("success"));
+    $("#verify-failure").addEventListener("click", () => verifyUnconfirmed("failure"));
+
+    // Face Tracking Toggles
+    $("#face-toggle-btn").addEventListener("click", toggleFaceTracking);
+    $("#studio-face-btn").addEventListener("click", toggleFaceTracking);
+
+    // Character Studio Controls
+    $("#studio-nickname-input").addEventListener("input", (e) => {
+      $("#studio-nickname-preview").textContent = e.target.value.trim() || "집중러";
+    });
+    document.querySelectorAll("#studio-colors .swatch").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.profile.avatar.color = btn.dataset.color;
+        state.profile.avatarColor = btn.dataset.color;
+        renderStudio();
+        renderProfile();
+      });
+    });
+    document.querySelectorAll("#studio-shapes [data-shape]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.profile.avatar.shape = btn.dataset.shape;
+        renderStudio();
+        renderProfile();
+      });
+    });
+    document.querySelectorAll("#studio-eyes [data-eyes]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.profile.avatar.eyes = btn.dataset.eyes;
+        renderStudio();
+        renderProfile();
+      });
+    });
+    document.querySelectorAll("#studio-accessories [data-acc]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.profile.avatar.accessory = btn.dataset.acc;
+        renderStudio();
+        renderProfile();
+      });
+    });
+    $("#studio-save-btn").addEventListener("click", () => {
+      const nick = $("#studio-nickname-input").value.trim().slice(0, 16);
+      if (nick) state.profile.nickname = nick;
+      state.profile.customized = true;
+      save();
+      renderProfile();
+      renderPresenceBoard();
+      syncRoomNow();
+      flash("내 캐릭터가 저장되었습니다!", "success");
+    });
+
+    // Settings Controls
+    $("#refill-balance-btn").addEventListener("click", () => {
+      state.wallet.balance += 500;
+      addHistory("포인트 충전", "+500P");
+      save();
+      syncRoomNow();
+      flash("+500P 충전되었습니다!", "success");
+    });
+    $("#save-settings").addEventListener("click", () => {
+      const dep = Math.max(10, Math.round(Number($("#deposit").value) || 300));
+      const dur = Math.max(1, Math.round(Number($("#duration").value) || 25));
+      const rate = Math.max(1, Math.round(Number($("#rate").value) || 30));
+      state.settings = {
+        deposit: dep,
+        durationMin: dur,
+        rate,
+        awayRule: $("#away-rule").value,
+        earlyRule: $("#early-rule").value,
+        recoveryRule: $("#recovery-rule").value,
+      };
+      save();
+      syncSettingsForm();
+      renderSession();
+      flash("설정이 저장되었습니다.", "success");
+    });
+
+    // Study Check-in Modal
     $("#complete-confirm").addEventListener("click", () => finishSession(true));
     $("#complete-skip").addEventListener("click", () => finishSession(false));
     $("#study-note-input").addEventListener("keydown", (e) => {
@@ -1224,56 +1359,24 @@
         });
       });
     });
-    $("#return-remainder").addEventListener("click", refundRemainder);
-    $("#verify-success").addEventListener("click", () => verifyUnconfirmed("success"));
-    $("#verify-failure").addEventListener("click", () => verifyUnconfirmed("failure"));
 
-    $("#refill-balance-btn").addEventListener("click", () => {
-      if (state.active) return;
-      const amount = Math.max(1000, Number($("#deposit").value) || 5000);
-      state.wallet.balance += amount;
-      addHistory("잔액 채우기", `+${money(amount)}원`);
-      save();
-      flash(`${money(amount)}원 충전`, "success");
+    // Room Modal & Topbar Icons
+    $("#open-room-modal-btn").addEventListener("click", () => {
+      $("#room-modal").hidden = false;
+      $("#join-room-code").focus();
     });
-
-    $("#save-settings").addEventListener("click", () => {
-      const s = formSettings();
-      if (!validateSettings(s)) return;
-      state.settings = s;
-      save();
-      syncForm();
-      renderSession();
-      flash("설정 저장됨", "success");
-    });
-
-    ["deposit", "duration", "rate", "away-rule", "early-rule", "recovery-rule"].forEach((id) => {
-      $("#" + id).addEventListener("change", () => {
-        const s = formSettings();
-        if (validateSettings(s)) {
-          state.settings = s;
-          save();
-          syncForm();
-          renderSession();
-        }
-      });
-    });
-
-    // Room modal & actions
-    $("#room-action-btn").addEventListener("click", () => {
-      if (state.room.code) copyInviteLink();
-      else openRoomModal();
-    });
-    $("#open-room-modal-btn").addEventListener("click", openRoomModal);
     $("#room-modal-close").addEventListener("click", () => { $("#room-modal").hidden = true; });
     $("#room-modal").addEventListener("click", (e) => {
       if (e.target === $("#room-modal")) $("#room-modal").hidden = true;
     });
-
     $("#create-room-btn").addEventListener("click", () => {
       if (!state.profile.customized) {
         $("#room-modal").hidden = true;
-        openProfileModal({ kind: "create" });
+        pendingEntry = { kind: "create" };
+        $("#entry-room-badge").hidden = true;
+        $("#entry-nickname-input").value = state.profile.nickname;
+        $("#entry-modal").hidden = false;
+        $("#entry-nickname-input").focus();
       } else {
         createNewRoom();
       }
@@ -1283,65 +1386,38 @@
       if (e.key === "Enter") requestJoinRoom($("#join-room-code").value);
     });
     $("#copy-invite-btn").addEventListener("click", copyInviteLink);
+    $("#open-qr-btn").addEventListener("click", openQrModal);
     $("#leave-room-btn").addEventListener("click", () => {
       disconnectRoom(true);
       flash("방에서 나왔습니다.");
     });
-    $("#quick-cheer-btn").addEventListener("click", () => {
-      if (rt.connected) sendNudge("all", "방 친구들", "다들 화이팅!");
+
+    // Entry Nickname Modal
+    $("#entry-confirm").addEventListener("click", confirmEntry);
+    $("#entry-cancel").addEventListener("click", () => { pendingEntry = null; $("#entry-modal").hidden = true; });
+    $("#entry-nickname-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") confirmEntry();
     });
 
-    // Profile modal
-    $("#profile-btn").addEventListener("click", () => openProfileModal(null));
-    $("#profile-cancel").addEventListener("click", closeProfileModal);
-    $("#profile-save").addEventListener("click", saveProfile);
-    $("#profile-nickname-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") saveProfile();
+    // QR Modal
+    $("#qr-modal-close").addEventListener("click", () => { $("#qr-modal").hidden = true; });
+    $("#qr-modal").addEventListener("click", (e) => {
+      if (e.target === $("#qr-modal")) $("#qr-modal").hidden = true;
     });
-    $("#profile-modal").addEventListener("click", (e) => {
-      if (e.target === $("#profile-modal")) closeProfileModal();
-    });
-    document.querySelectorAll("#color-swatches .swatch").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        selectedColor = btn.dataset.color;
-        document.querySelectorAll("#color-swatches .swatch").forEach((el) => {
-          el.classList.toggle("is-selected", el === btn);
-        });
-      });
-    });
-
-    // Help modal
-    $("#open-help-btn").addEventListener("click", () => { $("#help-modal").hidden = false; });
-    $("#help-modal-close").addEventListener("click", () => { $("#help-modal").hidden = true; });
-    $("#help-modal").addEventListener("click", (e) => {
-      if (e.target === $("#help-modal")) $("#help-modal").hidden = true;
-    });
+    $("#qr-copy-btn").addEventListener("click", copyInviteLink);
+    $("#qr-download-btn").addEventListener("click", downloadQrPng);
 
     // Visibility & Lifecycle
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") handleHidden();
       else handleVisible();
     });
-
     window.addEventListener("pagehide", () => {
       if (state.active?.status === "running" && !state.active.awayStartedAt) {
         state.active.awayStartedAt = Date.now();
         state.active.awayKind = "unknown";
       }
       save();
-    });
-
-    window.addEventListener("pageshow", () => {
-      checkInterrupted();
-      if (state.active?.status === "running" && document.visibilityState === "visible") {
-        if (state.active.awayStartedAt && state.active.awayKind === "unknown") {
-          state.active.status = "unverified";
-          save();
-          setView();
-        } else {
-          startTicker();
-        }
-      }
     });
 
     const urlRoom = new URLSearchParams(location.search).get("room");

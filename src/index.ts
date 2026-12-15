@@ -9,11 +9,14 @@ type MemberRow = {
   user_id: string;
   nickname: string;
   avatar_color: string;
+  avatar_json: string;
   status: string;
   session_type: string;
   deposit: number;
   remaining: number;
   loss: number;
+  points: number;
+  streak: number;
   started_at: number;
   ends_at: number;
   duration_ms: number;
@@ -43,11 +46,14 @@ interface SocketAttachment {
 interface ClientSyncPayload {
   nickname?: string;
   avatarColor?: string;
+  avatar?: Record<string, unknown>;
   status?: string;
   sessionType?: string;
   deposit?: number;
   remaining?: number;
   loss?: number;
+  points?: number;
+  streak?: number;
   startedAt?: number;
   endsAt?: number;
   durationMs?: number;
@@ -83,7 +89,19 @@ function safeInt(raw: unknown, fallback = 0): number {
   return Math.max(0, Math.round(n));
 }
 
+function safeJson(raw: unknown, maxLen = 280): string {
+  try {
+    const s = JSON.stringify(raw || {});
+    return s.length <= maxLen ? s : "{}";
+  } catch {
+    return "{}";
+  }
+}
+
 export class FocusRoom extends DurableObject<Env> {
+  // Ephemeral live face states (in-memory only for zero-latency ~3Hz relay)
+  private faceStates = new Map<string, Record<string, unknown>>();
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
@@ -96,11 +114,14 @@ export class FocusRoom extends DurableObject<Env> {
           user_id TEXT PRIMARY KEY,
           nickname TEXT NOT NULL,
           avatar_color TEXT NOT NULL DEFAULT '#5B7CFA',
+          avatar_json TEXT NOT NULL DEFAULT '{}',
           status TEXT NOT NULL DEFAULT 'idle',
           session_type TEXT NOT NULL DEFAULT 'idle',
           deposit INTEGER NOT NULL DEFAULT 0,
           remaining INTEGER NOT NULL DEFAULT 0,
           loss INTEGER NOT NULL DEFAULT 0,
+          points INTEGER NOT NULL DEFAULT 1000,
+          streak INTEGER NOT NULL DEFAULT 0,
           started_at INTEGER NOT NULL DEFAULT 0,
           ends_at INTEGER NOT NULL DEFAULT 0,
           duration_ms INTEGER NOT NULL DEFAULT 0,
@@ -121,6 +142,19 @@ export class FocusRoom extends DurableObject<Env> {
         );
         CREATE INDEX IF NOT EXISTS idx_events_created ON events (created_at DESC);
       `);
+      // Safe migrations for existing rooms created before v3
+      const migrations = [
+        "ALTER TABLE members ADD COLUMN avatar_json TEXT NOT NULL DEFAULT '{}'",
+        "ALTER TABLE members ADD COLUMN points INTEGER NOT NULL DEFAULT 1000",
+        "ALTER TABLE members ADD COLUMN streak INTEGER NOT NULL DEFAULT 0",
+      ];
+      for (const sql of migrations) {
+        try {
+          this.ctx.storage.sql.exec(sql);
+        } catch {
+          // Column already exists
+        }
+      }
     });
   }
 
@@ -168,7 +202,6 @@ export class FocusRoom extends DurableObject<Env> {
     const avatarColor = sanitizeText(url.searchParams.get("color"), 20, "#5B7CFA");
     const roomNameParam = sanitizeText(url.searchParams.get("roomName"), 28, "");
 
-    // Ensure room metadata exists
     const existingName = this.ctx.storage.sql
       .exec<{ value: string }>("SELECT value FROM room_meta WHERE key = 'name'")
       .toArray();
@@ -182,7 +215,6 @@ export class FocusRoom extends DurableObject<Env> {
       );
     }
 
-    // Close any stale sockets for the same userId before accepting new one
     for (const oldWs of this.ctx.getWebSockets(userId)) {
       try {
         oldWs.close(1000, "Replaced by new connection");
@@ -198,7 +230,6 @@ export class FocusRoom extends DurableObject<Env> {
     const attachment: SocketAttachment = { userId, nickname, avatarColor };
     server.serializeAttachment(attachment);
 
-    // Upsert member as online
     const now = Date.now();
     this.ctx.storage.sql.exec(
       `INSERT INTO members (user_id, nickname, avatar_color, online, last_seen)
@@ -214,11 +245,9 @@ export class FocusRoom extends DurableObject<Env> {
       now
     );
 
-    // Prune very old offline members (> 24h)
     const cutoff = now - 24 * 60 * 60 * 1000;
     this.ctx.storage.sql.exec("DELETE FROM members WHERE online = 0 AND last_seen < ?", cutoff);
 
-    // Send full snapshot to joining client and broadcast updated roster
     this.sendToSocket(server, {
       type: "snapshot",
       serverNow: now,
@@ -261,6 +290,32 @@ export class FocusRoom extends DurableObject<Env> {
       return;
     }
 
+    // Zero-latency ephemeral face/expression relay (never touches disk)
+    if (data.type === "face") {
+      const f = (data.face || {}) as Record<string, unknown>;
+      const compactFace = {
+        enabled: Boolean(f.enabled),
+        present: Boolean(f.present),
+        eyesClosed: Boolean(f.eyesClosed),
+        sleepy: Boolean(f.sleepy),
+        smile: typeof f.smile === "number" ? Math.max(0, Math.min(1, Number(f.smile.toFixed(2)))) : 0,
+        yaw: typeof f.yaw === "number" ? Math.max(-1, Math.min(1, Number(f.yaw.toFixed(2)))) : 0,
+        pitch: typeof f.pitch === "number" ? Math.max(-1, Math.min(1, Number(f.pitch.toFixed(2)))) : 0,
+        at: now,
+      };
+      if (compactFace.enabled) {
+        this.faceStates.set(attachment.userId, compactFace);
+      } else {
+        this.faceStates.delete(attachment.userId);
+      }
+      this.broadcast({
+        type: "face",
+        userId: attachment.userId,
+        face: compactFace,
+      });
+      return;
+    }
+
     if (data.type === "sync") {
       const payload = (data.state || {}) as ClientSyncPayload;
       const nickname = sanitizeText(payload.nickname, 18, attachment.nickname);
@@ -271,18 +326,21 @@ export class FocusRoom extends DurableObject<Env> {
 
       this.ctx.storage.sql.exec(
         `INSERT INTO members (
-          user_id, nickname, avatar_color, status, session_type,
-          deposit, remaining, loss, started_at, ends_at, duration_ms,
+          user_id, nickname, avatar_color, avatar_json, status, session_type,
+          deposit, remaining, loss, points, streak, started_at, ends_at, duration_ms,
           away_since, away_kind, used_exception, online, last_seen
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
         ON CONFLICT(user_id) DO UPDATE SET
           nickname = excluded.nickname,
           avatar_color = excluded.avatar_color,
+          avatar_json = excluded.avatar_json,
           status = excluded.status,
           session_type = excluded.session_type,
           deposit = excluded.deposit,
           remaining = excluded.remaining,
           loss = excluded.loss,
+          points = excluded.points,
+          streak = excluded.streak,
           started_at = excluded.started_at,
           ends_at = excluded.ends_at,
           duration_ms = excluded.duration_ms,
@@ -294,11 +352,14 @@ export class FocusRoom extends DurableObject<Env> {
         attachment.userId,
         nickname,
         avatarColor,
+        safeJson(payload.avatar),
         sanitizeText(payload.status, 24, "idle"),
         sanitizeText(payload.sessionType, 24, "idle"),
         safeInt(payload.deposit),
         safeInt(payload.remaining),
         safeInt(payload.loss),
+        safeInt(payload.points, 1000),
+        safeInt(payload.streak, 0),
         safeInt(payload.startedAt),
         safeInt(payload.endsAt),
         safeInt(payload.durationMs),
@@ -352,7 +413,7 @@ export class FocusRoom extends DurableObject<Env> {
         user_id: attachment.userId,
         nickname: fromName,
         kind: "nudge",
-        text: `${fromName}님이 ${targetName}님에게 "${label}"`,
+        text: `${fromName} → ${targetName}: "${label}"`,
         amount: 0,
         created_at: now,
       };
@@ -376,19 +437,8 @@ export class FocusRoom extends DurableObject<Env> {
       return;
     }
 
-    if (data.type === "rename_room") {
-      const nextName = sanitizeText(data.name, 28, "");
-      if (!nextName) return;
-      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO room_meta (key, value) VALUES ('name', ?)", nextName);
-      this.broadcast({
-        type: "room_meta",
-        serverNow: now,
-        room: this.readRoomMeta(),
-      });
-      return;
-    }
-
     if (data.type === "leave") {
+      this.faceStates.delete(attachment.userId);
       this.ctx.storage.sql.exec("DELETE FROM members WHERE user_id = ?", attachment.userId);
       this.broadcast({
         type: "members",
@@ -415,10 +465,10 @@ export class FocusRoom extends DurableObject<Env> {
     const attachment = ws.deserializeAttachment() as SocketAttachment | null;
     if (!attachment?.userId) return;
 
-    // Only mark offline if no other active socket exists for this user
     const remainingSockets = this.ctx.getWebSockets(attachment.userId).filter((s) => s !== ws);
     if (remainingSockets.length > 0) return;
 
+    this.faceStates.delete(attachment.userId);
     const now = Date.now();
     this.ctx.storage.sql.exec(
       "UPDATE members SET online = 0, last_seen = ? WHERE user_id = ?",
@@ -461,26 +511,38 @@ export class FocusRoom extends DurableObject<Env> {
 
   private readMembers() {
     const rows = this.ctx.storage.sql
-      .exec<MemberRow>("SELECT * FROM members ORDER BY online DESC, last_seen DESC LIMIT 32")
+      .exec<MemberRow>("SELECT * FROM members ORDER BY online DESC, points DESC, last_seen DESC LIMIT 32")
       .toArray();
-    return rows.map((r) => ({
-      userId: r.user_id,
-      nickname: r.nickname,
-      avatarColor: r.avatar_color,
-      status: r.status,
-      sessionType: r.session_type,
-      deposit: r.deposit,
-      remaining: r.remaining,
-      loss: r.loss,
-      startedAt: r.started_at,
-      endsAt: r.ends_at,
-      durationMs: r.duration_ms,
-      awaySince: r.away_since,
-      awayKind: r.away_kind,
-      usedException: Boolean(r.used_exception),
-      online: Boolean(r.online),
-      lastSeen: r.last_seen,
-    }));
+    return rows.map((r) => {
+      let avatar: Record<string, unknown> = {};
+      try {
+        avatar = JSON.parse(r.avatar_json || "{}") as Record<string, unknown>;
+      } catch {
+        avatar = {};
+      }
+      return {
+        userId: r.user_id,
+        nickname: r.nickname,
+        avatarColor: r.avatar_color,
+        avatar,
+        face: this.faceStates.get(r.user_id) || null,
+        status: r.status,
+        sessionType: r.session_type,
+        deposit: r.deposit,
+        remaining: r.remaining,
+        loss: r.loss,
+        points: r.points,
+        streak: r.streak,
+        startedAt: r.started_at,
+        endsAt: r.ends_at,
+        durationMs: r.duration_ms,
+        awaySince: r.away_since,
+        awayKind: r.away_kind,
+        usedException: Boolean(r.used_exception),
+        online: Boolean(r.online),
+        lastSeen: r.last_seen,
+      };
+    });
   }
 
   private formatEvent(r: EventRow) {
@@ -506,7 +568,7 @@ export class FocusRoom extends DurableObject<Env> {
     try {
       ws.send(JSON.stringify(payload));
     } catch {
-      // ignore closed socket
+      // ignore
     }
   }
 
@@ -516,7 +578,7 @@ export class FocusRoom extends DurableObject<Env> {
       try {
         ws.send(text);
       } catch {
-        // ignore closed socket
+        // ignore
       }
     }
   }
@@ -526,18 +588,16 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
-    // Health check
     if (url.pathname === "/api/health") {
       return Response.json({ ok: true, time: Date.now() });
     }
 
-    // Create a new study room
     if (url.pathname === "/api/rooms" && request.method === "POST") {
       let body: { name?: string; code?: string } = {};
       try {
         body = (await request.json()) as { name?: string; code?: string };
       } catch {
-        // empty body is fine
+        // ignore
       }
       const code = body.code ? sanitizeRoomCode(body.code) : generateRoomCode(6);
       const finalCode = code.length >= 3 ? code : generateRoomCode(6);
@@ -546,7 +606,6 @@ export default {
       return Response.json(info, { status: 201 });
     }
 
-    // Inspect a study room
     const roomInfoMatch = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]{2,16})$/);
     if (roomInfoMatch && request.method === "GET") {
       const code = sanitizeRoomCode(roomInfoMatch[1]);
@@ -555,7 +614,6 @@ export default {
       return Response.json(info);
     }
 
-    // WebSocket upgrade for live room
     const wsMatch = url.pathname.match(/^\/ws\/rooms\/([A-Za-z0-9_-]{2,16})$/);
     if (wsMatch) {
       const code = sanitizeRoomCode(wsMatch[1]);
@@ -565,7 +623,6 @@ export default {
       return stub.fetch(new Request(forwardUrl.toString(), request));
     }
 
-    // Serve static assets
     return env.ASSETS.fetch(request);
   },
 } satisfies ExportedHandler<Env>;
